@@ -47,21 +47,31 @@ function drop(x, y, s, o = {}) {
 const ground = (y = 560) => `<rect width="${W}" height="${H}" fill="#1b0b0f"/><circle cx="640" cy="${y - 150}" r="430" fill="#2c0f16"/><rect y="${y}" width="${W}" height="${H - y}" fill="#120609"/><rect y="${y}" width="${W}" height="3" fill="#4a1a24"/>`
 
 const MONO = 'DejaVu Sans Mono, monospace'
+const O = '#f0a15e', G = '#a9d6a5', P = '#ff8a98'
+// What the film types. It is a real program: these lines print `Hi Sam true`.
 const code = [
-  [['provide', '#ff8a98'], [' { ', CREAM], ['tetanus.regex', '#f0a15e'], [' } {', CREAM]],
-  [['    let re = ', CREAM], ['regex', '#f0a15e'], ['.Regex.new(', CREAM], ['"[0-9]+"', '#a9d6a5'], [')?', CREAM]],
+  [['provide', P], [' { ', CREAM], ['tetanus.regex', O], [', ', CREAM], ['tetanus.ammonia', O], [' } {', CREAM]],
+  [['    let safe = ', CREAM], ['ammonia', O], ['.clean(', CREAM], ['"Hi Sam<script>bad()<\/script>"', G], [')', CREAM]],
+  [['    let re = ', CREAM], ['regex', O], ['.Regex.new(', CREAM], ['"[0-9]+"', G], [')?', CREAM]],
   [['    defer re.free()', CREAM]],
-  [['    std.sys.Stdio.write_out(', CREAM], ['"${', '#a9d6a5'], ['re.is_match(', CREAM], ['"room 42"', '#a9d6a5'], [')', CREAM], ['}"', '#a9d6a5'], [')?', CREAM]],
+  [['    std.sys.Stdio.write_out(', CREAM], ['"$safe ${', G], ['re.is_match(', CREAM], ['"room 42"', G], [')', CREAM], ['}\\n"', G], [')?', CREAM]],
+  [['}', CREAM]],
+]
+const short = [
+  [['provide', P], [' { ', CREAM], ['tetanus.regex', O], [' } {', CREAM]],
+  [['    let re = ', CREAM], ['regex', O], ['.Regex.new(', CREAM], ['"[0-9]+"', G], [')?', CREAM]],
+  [['    defer re.free()', CREAM]],
+  [['    re.is_match(', CREAM], ['"room 42"', G], [')  ', CREAM], ['// true', '#a77']],
   [['}', CREAM]],
 ]
 function card(x, y, w, h, title, body) {
   return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18" fill="#0e0507" stroke="#4a1a24" stroke-width="2"/>${text(x + 24, y + 34, title, 16, { font: MONO, w: 400, fill: '#a77', ls: 0 })}${body}`
 }
-function typed(x, y, n, size = 20.5, gap = 40) {
+function typed(x, y, n, size, gap, lines = code) {
   let out = ''
-  code.forEach((line, i) => {
+  lines.forEach((line, i) => {
     let spans = ''
-    for (const [s, c] of line) { const k = s.slice(0, Math.max(0, n)); n -= s.length; if (k) spans += `<tspan fill="${c}">${k.replace(/&/g, '&amp;')}</tspan>` }
+    for (const [s, c] of line) { const k = s.slice(0, Math.max(0, n)); n -= s.length; if (k) spans += `<tspan fill="${c}">${k.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</tspan>` }
     out += text(x, y + i * gap, spans, size, { font: MONO, w: 400, ls: 0 })
   })
   return out
@@ -69,60 +79,59 @@ function typed(x, y, n, size = 20.5, gap = 40) {
 
 /** The README picture. */
 function hero() {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
-  <rect width="1280" height="640" fill="#1b0b0f"/><circle cx="975" cy="330" r="330" fill="#2c0f16"/><rect y="548" width="1280" height="92" fill="#120609"/><rect y="548" width="1280" height="3" fill="#4a1a24"/>
-  ${text(76, 142, 'blood + rust =', 58, { fill: '#c99a92', w: 700 })}${text(70, 268, 'tetanus', 148)}
-  ${text(78, 338, 'Use Rust crates from Blood.', 34, { w: 500, fill: '#f0d6c8', ls: -.4 })}
-  <rect x="76" y="384" width="560" height="112" rx="16" fill="#0e0507" stroke="#4a1a24" stroke-width="2"/>
-  ${text(100, 428, `<tspan fill="#ff8a98">provide</tspan> { <tspan fill="#f0a15e">tetanus.regex</tspan> } { .. }`, 23, { font: MONO, w: 400, ls: 0 })}
-  ${text(100, 470, `<tspan fill="#a77">$</tspan> blood run`, 23, { font: MONO, w: 400, ls: 0 })}
-  ${nail(752, 540, .62, -74)}${nail(1196, 546, .5, 82)}
-  ${drop(975, 548, 1.85, { mood: 'proud', rust: 1, nailed: 1 })}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <rect width="1280" height="720" fill="#1b0b0f"/><circle cx="1045" cy="400" r="330" fill="#2c0f16"/><rect y="640" width="1280" height="80" fill="#120609"/><rect y="640" width="1280" height="3" fill="#4a1a24"/>
+  ${text(64, 92, `<tspan fill="#e0813f">rust</tspan> in <tspan fill="${RED}">blood</tspan> =`, 54, { w: 700 })}${text(58, 212, 'tetanus', 138)}
+  ${text(66, 268, 'Use Rust crates from Blood.', 34, { w: 500, fill: '#f0d6c8', ls: -.4 })}
+  <rect x="60" y="304" width="760" height="356" rx="18" fill="#0e0507" stroke="#4a1a24" stroke-width="2"/>
+  ${typed(88, 358, 999, 29, 45, short)}<rect x="60" y="566" width="760" height="2" fill="#4a1a24"/>
+  ${text(88, 624, `<tspan fill="#a77">$</tspan> blood run`, 29, { font: MONO, w: 700, ls: 0 })}
+  ${drop(1045, 640, 1.7, { mood: 'proud', rust: 1, nailed: 1 })}</svg>`
 }
 
-/** The film, 14 seconds. */
-const LENGTH = 14
+/** The film. */
+const LENGTH = 17
 function film(t) {
   let s = ground()
-  const G = 560
+  const G0 = 560
   if (t < 5.6) {
     const hit = 2.35
     const x = t < hit ? 60 + 580 * (t / hit) : 640
     const after = t - hit
     if (after < 0) {
-      s += nail(668, G - 26, .5, 180) + drop(x, G, 1.15, { step: t * 11, blink: t % 1.4 > 1.28, look: 3 })
+      s += nail(668, G0 - 26, .5, 180) + drop(x, G0, 1.15, { step: t * 11, blink: t % 1.4 > 1.28, look: 3 })
       s += text(640, 150, 'just a little blood drop,', 46, { at: 'middle', w: 700, op: ease(t / .5) }) + text(640, 206, 'out for a walk', 46, { at: 'middle', w: 700, fill: '#c99a92', op: ease((t - .5) / .5) })
-      for (const [d, n] of [[.3, '♪'], [1.1, '♫'], [1.7, '♪']]) { const k = (t - d) / .9; if (k > 0 && k < 1) s += text(x + 90 + k * 24, G - 230 - k * 60, n, 34, { fill: '#ff8a98', op: 1 - k, font: 'DejaVu Sans, sans-serif' }) }
+      for (const [d, n] of [[.3, '♪'], [1.1, '♫'], [1.7, '♪']]) { const k = (t - d) / .9; if (k > 0 && k < 1) s += text(x + 90 + k * 24, G0 - 230 - k * 60, n, 34, { fill: '#ff8a98', op: 1 - k, font: 'DejaVu Sans, sans-serif' }) }
     } else if (after < 1.15) {
       const jump = Math.sin(clamp(after / .75) * Math.PI) * 170, sh = after < .75 ? 0 : Math.sin(after * 60) * 4
-      s += nail(668, G - 26, .5, 180) + drop(640 + sh, G, 1.15, { up: jump, mood: 'shock', squash: after < .75 ? -.8 : .5, rot: Math.sin(after * 16) * 7 })
+      s += nail(668, G0 - 26, .5, 180) + drop(640 + sh, G0, 1.15, { up: jump, mood: 'shock', squash: after < .75 ? -.8 : .5, rot: Math.sin(after * 16) * 7 })
       const k = back(after / .22); s += `<g transform="translate(860 210) rotate(-8) scale(${k})">${text(0, 0, 'OW!', 120, { at: 'middle', fill: '#f0a15e' })}</g>`
     } else {
       const k = after - 1.15
-      s += drop(640 + Math.sin(t * 34) * 3 * (1 - clamp(k / 1.6)), G, 1.15, { mood: k < 1.45 ? 'sick' : 'proud', rust: clamp(k / 1.5), nailed: 1 })
-      s += text(640, 170, `<tspan fill="${RED}">blood</tspan> <tspan opacity="${ease((k - .35) / .3)}">+ <tspan fill="#e0813f">rust</tspan></tspan> <tspan opacity="${ease((k - .8) / .3)}">=</tspan>`, 84, { at: 'middle', op: ease(k / .3) })
+      s += drop(640 + Math.sin(t * 34) * 3 * (1 - clamp(k / 1.6)), G0, 1.15, { mood: k < 1.45 ? 'sick' : 'proud', rust: clamp(k / 1.5), nailed: 1 })
+      s += text(640, 170, `<tspan fill="#e0813f">rust</tspan> <tspan opacity="${ease((k - .35) / .3)}">in <tspan fill="${RED}">blood</tspan></tspan> <tspan opacity="${ease((k - .8) / .3)}">=</tspan>`, 84, { at: 'middle', op: ease(k / .3) })
     }
   } else if (t < 7.1) {
     const k = t - 5.6
-    s += drop(640, G, 1.15, { mood: 'proud', rust: 1, nailed: 1, squash: Math.sin(k * 9) * .35 * (1 - clamp(k / 1.1)) })
+    s += drop(640, G0, 1.15, { mood: 'proud', rust: 1, nailed: 1, squash: Math.sin(k * 9) * .35 * (1 - clamp(k / 1.1)) })
     s += `<g transform="translate(640 230) scale(${back(k / .35)})">${text(0, 0, 'tetanus', 190, { at: 'middle' })}</g>`
-  } else if (t < 11.6) {
-    const k = t - 7.1, dx = 640 + 400 * ease(k / .6)
-    s += drop(dx, G, 1.15 - .15 * ease(k / .6), { mood: 'proud', rust: 1, nailed: 1, blink: k % 1.7 > 1.58 })
-    const o = ease((k - .25) / .35)
-    s += `<g opacity="${o}" transform="translate(${-30 * (1 - o)} 0)">${text(74, 108, `Name a Rust crate.<tspan opacity="${ease((k - 2.35) / .3)}"> Run it.</tspan>`, 44, { w: 700 })}
-      ${card(70, 144, 790, 262, 'main.blood', typed(98, 218, Math.floor((k - .5) * 110)))}`
-    if (k > 2.35) {
-      s += card(70, 424, 790, 206, 'terminal', text(98, 500, `<tspan fill="#a77">$ </tspan>${'blood run'.slice(0, Math.floor((k - 2.35) * 26))}`, 24, { font: MONO, w: 400, ls: 0 })
-        + (k > 2.95 ? text(98, 540, 'tetanus: installing the Rust crate `regex`', 24, { font: MONO, w: 400, fill: '#f0a15e', ls: 0 }) : '')
-        + (k > 3.5 ? text(98, 580, 'true', 24, { font: MONO, w: 700, fill: '#a9d6a5', ls: 0 }) : ''))
+  } else if (t < 14.4) {
+    const k = t - 7.1, o = ease((k - .1) / .35), run = 3.1, mono = (y, str, more = {}) => text(68, y, str, 28, { font: MONO, w: 400, ls: 0, ...more })
+    s += `<g opacity="${o}" transform="translate(0 ${24 * (1 - o)})">${text(42, 70, `Name a Rust crate.<tspan opacity="${ease((k - run) / .3)}"> Run it.</tspan>`, 50, { w: 750 })}
+      ${card(36, 98, 1208, 338, 'main.blood', typed(68, 184, Math.floor((k - .4) * 105), 28, 45))}`
+    if (k > run - .1) {
+      const q = k - run
+      s += card(36, 456, 1208, 236, 'terminal', mono(538, `<tspan fill="#a77">$ </tspan>${'blood run'.slice(0, Math.max(0, Math.floor(q * 24)))}`)
+        + (q > .7 ? mono(583, 'tetanus: installing the Rust crate `ammonia`', { fill: O }) : '')
+        + (q > 1 ? mono(628, 'tetanus: installing the Rust crate `regex`', { fill: O }) : '')
+        + (q > 1.6 ? mono(673, 'Hi Sam true', { fill: G, w: 700 }) : ''))
     }
-    s += '</g>'
+    s += '</g>' + drop(640 + 480 * ease(k / .6), 560 + 128 * ease(k / .6), 1.15 - .25 * ease(k / .6), { mood: 'proud', rust: 1, nailed: 1, blink: k % 1.7 > 1.58 })
   } else {
-    const k = t - 11.6
-    s += drop(640, G + 30, 1.1, { mood: 'proud', rust: 1, nailed: 1, step: 0, squash: Math.sin(k * 6) * .12, blink: k > 1.5 && k < 1.62 })
+    const k = t - 14.4
+    s += drop(640, G0 + 30, 1.1, { mood: 'proud', rust: 1, nailed: 1, squash: Math.sin(k * 6) * .12, blink: k > 1.5 && k < 1.62 })
     s += text(640, 150, 'tetanus', 130, { at: 'middle', op: ease(k / .3) }) + text(640, 212, 'Get some Rust in your Blood.', 40, { at: 'middle', w: 600, fill: '#f0d6c8', op: ease((k - .25) / .3) })
-    s += text(640, 668, 'github.com/cB-Sigma/tetanus', 28, { at: 'middle', w: 600, fill: '#f0a15e', op: ease((k - .55) / .3), ls: 0 })
+    s += text(640, 668, 'github.com/cB-Sigma/tetanus', 28, { at: 'middle', w: 600, fill: O, op: ease((k - .55) / .3), ls: 0 })
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${s}</svg>`
 }

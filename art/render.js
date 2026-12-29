@@ -9,12 +9,12 @@ const times = process.argv.slice(2).map(Number)
     const p = await b.newPage({ viewport: { width: 1280, height: 720 } })
     await p.goto(url + '#still')
     for (const t of times) { await p.evaluate(t => show(film(t)), t); await p.screenshot({ path: path.join(process.env.OUT || __dirname, `still-${t}.png`) }) }
-    await p.goto('about:blank'); await p.goto(url + '#hero'); await p.setViewportSize({ width: 1280, height: 640 }); await p.screenshot({ path: path.join(process.env.OUT || __dirname, 'still-hero.png') })
+    await p.goto('about:blank'); await p.goto(url + '#hero'); await p.setViewportSize({ width: 1280, height: 720 }); await p.screenshot({ path: path.join(process.env.OUT || __dirname, 'still-hero.png') })
     return b.close()
   }
-  const h = await b.newPage({ viewport: { width: 1280, height: 640 }, deviceScaleFactor: 2 })
+  const h = await b.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 })
   await h.goto(url + '#hero'); await h.screenshot({ path: at('tetanus.png') })
-  const fps = 30, n = 14 * fps, workers = 4, frames = new Array(n)
+  const fps = 30, n = 17 * fps, workers = 4, frames = new Array(n)
   await Promise.all([...Array(workers).keys()].map(async w => {
     const p = await b.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1.5 })
     await p.goto(url + '#still')
