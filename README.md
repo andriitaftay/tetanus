@@ -82,8 +82,8 @@ All of them build and link; those in [`tests/`](tests) and reqwest have also bee
 their functions.
 
 **What does not work:** callbacks into Blood, `dyn Trait` values, WebAssembly, and two packages in one program that each
-bring their own tetanus. Linux is tested on x86-64 and ARM. macOS and Windows should
-work but have not been checked yet. Blood is pre-alpha and so is this.
+bring their own tetanus. Linux (x86-64 and ARM) and macOS (Apple silicon) are tested.
+Windows has not been tried yet. Blood is pre-alpha and so is this.
 
 ## Good to know
 
