@@ -33,10 +33,10 @@ The next `blood run` goes straight to your program. There are no bindings to wri
 You need [Blood](https://blood-lang.org) 0.0.25, [Rust](https://rustup.rs) and Clang 16 or newer.
 
 ```sh
-git clone https://github.com/cB-Sigma/tetanus && cd tetanus && ./install.sh
+cargo install cargo-tetanus && cargo tetanus
 ```
 
-It installs to `~/.tetanus/bin` and prints a line for your shell's startup file. That folder holds `tetanus` and a small
+Run the same line to update. (From a checkout of this repository, `./install.sh` does the same.) It installs to `~/.tetanus/bin` and prints a line for your shell's startup file. That folder holds `tetanus` and a small
 `blood` wrapper, which prepares Rust crates and then runs the real `blood`. Your Blood install is not changed. Prefer no
 wrapper? `tetanus off`, and run `tetanus build` yourself when you use a new crate.
 
