@@ -296,6 +296,15 @@ impl<'w> Scan<'w> {
     fn collect(&mut self) {
         let mut queue = std::collections::VecDeque::from([(self.root.clone(), Vec::<String>::new(), Vec::<String>::new())]);
         let mut seen = vec![(self.root.id.clone(), Vec::<String>::new())];
+        let crates: Vec<String> = self
+            .world
+            .public_names(&self.root, &[], 0)
+            .iter()
+            .filter_map(|n| match self.world.find(&self.root, &[], n, 0) {
+                Some(Target::Mod(k, m)) if m.is_empty() => Some(k.id.clone()),
+                _ => None,
+            })
+            .collect();
         while let Some((k, module, ns)) = queue.pop_front() {
             for name in self.world.public_names(&k, &module, 0) {
                 match self.world.find(&k, &module, &name, 0) {
@@ -311,6 +320,8 @@ impl<'w> Scan<'w> {
                         ns.push(name);
                         queue.push_back((k2, m2, ns));
                     }
+                    // `ammonia::Url` is `url.Url` for a program that also uses the `url` crate.
+                    Some(Target::Item(k2, ..)) if k2.id != k.id && crates.contains(&k2.id) => {}
                     Some(Target::Item(k2, item, home)) if !ns.is_empty() => self.export(&ns, &name, k2, item, home),
                     Some(Target::Item(..)) => {}
                     None => {

@@ -1,4 +1,5 @@
 Package {
     name: "crates"
     version: "0.1.0"
+    deps: [Dep { name: "tetanus", source: .Path { path: "./rust/gen/blood" }, allow_ffi: true }]
 }

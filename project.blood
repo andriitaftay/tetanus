@@ -390,14 +390,22 @@ pub fn Project.preview(p: Project, name: str) -> Plan needs { std.sys.Host, teta
 /// Everything from the names in the Blood code to a Blood package that links.
 pub fn Project.make(p: Project) -> Plan needs { std.sys.Host, tetanus.scanner } fails { Stop } {
     p.check_clash()?
+    let files = p.files()?
+    // Before anything is written: with no manifest yet, every name is a new crate.
+    if !exists(p.path("rust/Cargo.toml")) {
+        for n in p.uses { if !files.contains(n) { p.check_name(n)? } }
+    }
+    let last = std.sys.Fs.read_text(p.path("rust/gen/stamp")) ?? ""
+    let fresh = last != "" && last == p.stamp()?
     p.start()?
     let meta = p.metadata()?
     if p.fetch(meta, p.uses)? { meta = p.metadata()? }
-    let files = p.files()?
+    files = p.files()?
     write(p.path("rust/lib.rs"), root_source(files, p.uses))?
     let exposed = p.uses.clone()
     for f in files { if !exposed.contains(f) { exposed.push(f.clone()) } }
     let plan = Plan { api: scan_of(meta)?, dropped: [], exposed: exposed.clone() }
+    if !fresh { note("building Rust (the first time takes a while)") }
     let messages = p.compile(mut plan)?
     let lib = if windows() { "tetanus_bridge.lib" } else { "libtetanus_bridge.a" }
     let from = "${field_after(meta, "\"target_directory\":\"")}/release/$lib"
@@ -413,7 +421,7 @@ pub fn Project.make(p: Project) -> Plan needs { std.sys.Host, tetanus.scanner } 
     p.wire()?
     let n: u64 = 0
     for i in 0..plan.api.funcs.len() { if plan.has("f$i") { n += 1 } }
-    note("ready: ${std.text.join(exposed, ", ")} ($n functions)")
+    if !fresh { note("ready: ${std.text.join(exposed, ", ")} ($n functions)") }
     write(p.path("rust/gen/stamp"), p.stamp()?)?
     plan
 }
@@ -439,7 +447,6 @@ priv fn Project.compile(p: Project, mut plan: Plan) -> str needs { std.sys.Host,
     if known.len() > 0 && known[0] == print {
         for l in known[1..] { plan.drop_part(l, "rustc refused it") }
     }
-    note("building Rust (the first time takes a while)")
     let args: Vec<str> = ["rustc", "-p", "tetanus-bridge", "--lib", "--release", "--message-format=json", "--quiet", "--", "--print", "native-static-libs"]
     for _round in 0..16 {
         source = rust_source(plan)

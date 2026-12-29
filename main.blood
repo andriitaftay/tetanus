@@ -138,7 +138,6 @@ priv fn add(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
         let shown = if i == 999999 { name } else { before("${std.text.join(o.cargo, " ")} "[i + 9..].clone(), " ") }
         note("added. In Blood: provide { tetanus.$shown } { $shown.. }   (`tetanus list $shown` shows what it has)")
     }
-    if p.uses.len() > 0 { let _ = p.make()? }
 }
 
 priv fn remove(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
@@ -152,7 +151,6 @@ priv fn remove(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
         }
         p.cargo(["remove", "--quiet", name.clone(), "--package", "glue"], "cannot remove `$name`")?
     }
-    if p.uses.len() > 0 { let _ = p.make()? }
 }
 
 priv fn list(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
