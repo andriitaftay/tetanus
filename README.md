@@ -5,14 +5,13 @@
 ```blood
 namespace shop
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, tetanus.Error } {
-    provide { tetanus.ammonia, tetanus.regex } {        // the crates you want
-        let safe = ammonia.clean("Hi <b>Sam</b> <script>steal()</script>")
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { tetanus.ammonia, tetanus.whatlang } {        // the crates you want
+        let text = ammonia.clean("Où est la gare, mon ami ?<script>bad()</script>")
 
-        let digits = regex.Regex.new("^[0-9]+$$")?
-        defer digits.free()
-
-        std.sys.Stdio.write_out("$safe ${digits.is_match("12345")}\n")?
+        if whatlang.detect_lang(text) is .Some(lang) {
+            std.sys.Stdio.write_out("${lang.eng_name()}: $text\n")?
+        }
     }
 }
 ```
@@ -20,14 +19,14 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, tetanus.Error } {
 ```console
 $ blood run
 tetanus: installing the Rust crate `ammonia`
-tetanus: installing the Rust crate `regex`
+tetanus: installing the Rust crate `whatlang`
 tetanus: building Rust (the first time takes a while)
-tetanus: ready: ammonia, regex (199 functions)
-Hi <b>Sam</b>  true
+tetanus: ready: ammonia, whatlang (69 functions)
+French: Où est la gare, mon ami ?
 ```
 
-The next `blood run` goes straight to your program. There are no bindings to write, and Rust's `regex::Regex::new` is
-`regex.Regex.new` in Blood.
+The next `blood run` goes straight to your program. There are no bindings to write, and Rust's `whatlang::detect_lang` is
+`whatlang.detect_lang` in Blood.
 
 ## Install
 
@@ -68,13 +67,13 @@ This is also the way to use anything tetanus cannot offer directly, such as macr
 |---|---|
 | numbers, text, bytes, lists, maps, `Option`, tuples | the same things |
 | plain structs and enums | structs and enums |
-| any other type (`Regex`, a database) | a value with methods; `defer x.free()` |
+| any other type (a parser, a database) | a value with methods; `defer x.free()` |
 | `Result` | `fails`, with the error's message, or your own error enum |
 | `async fn` | a normal call that waits |
 | iterators | a list, or `.next()` |
 | borrowed results (`regex::Match`) | a copy: `m.as_str`, `m.start` |
 
-`tetanus list regex` prints everything a crate offers in exact Blood syntax, and what it leaves out and why.
+`tetanus list whatlang` prints everything a crate offers in exact Blood syntax, and what it leaves out and why.
 
 **Crates tried so far** (Linux x86-64): ammonia, base64, blake3, calamine, chrono, csv, flate2, glob, heck, hex, image,
 indexmap, jiff, lru, md5, minijinja, pulldown-cmark, qrcode, rand, regex, reqwest, roxmltree, rusqlite, rust-stemmers,
@@ -91,9 +90,10 @@ work but have not been checked yet. Blood is pre-alpha and so is this.
 - **Only names inside `provide { }` and `needs { }` are installed**, from crates.io. A name one letter off a well-known
   crate is not installed; you are told what it was probably meant to be. As with `cargo add`, building a crate runs its build script, so name crates you
   trust.
-- Versions are ordinary Cargo: edit `rust/Cargo.toml`, or `tetanus add regex@1.11 -F unicode`. Commit `rust/`; the
+- Versions are ordinary Cargo: edit `rust/Cargo.toml`, or `tetanus add image@0.25 -F webp`. Commit `rust/`; the
   generated parts are ignored for you.
-- Blood has a `regex` package too. To use both: `tetanus add regex --rename rust_regex`.
+- Blood has its own packages for many things, such as `regex` and `csv`. Look there first (`blood guide packages`). To use
+  Rust's under another name: `tetanus add regex --rename rust_regex`.
 - Values are copied between the two languages. Calls with only numbers skip that.
 - A panic in Rust ends the program with its message.
 

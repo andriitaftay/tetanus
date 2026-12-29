@@ -3,8 +3,8 @@ namespace tetanus_cli
 pub fn help_text() -> str {
     r#"tetanus: use Rust crates from Blood
 
-Name a crate in your Blood code, as in `provide { tetanus.regex } { .. }`, then `blood run`.
-The crate is installed, compiled and ready as `regex`. These commands are for the rest:
+Name a crate in your Blood code, as in `provide { tetanus.whatlang } { .. }`, then `blood run`.
+The crate is installed, compiled and ready as `whatlang`. These commands are for the rest:
 
   tetanus list [CRATE] [TEXT]   functions and types in Blood syntax, and what is missing and why
   tetanus add CRATE[@VERSION]   add a crate by hand: a version, features, another name
@@ -27,11 +27,13 @@ pub fn guide_text() -> str {
 
     namespace shop
 
-    pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, tetanus.Error } {
-        provide { tetanus.regex } {                       // 1. name the crate
-            let re = regex.Regex.new("^[0-9]+$$")?        // 2. use it, `::` becomes `.`
-            defer re.free()
-            std.sys.Stdio.write_out("${re.is_match("42")}\n")?
+    pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+        provide { tetanus.whatlang } {                    // 1. name the crate
+            let d = whatlang.Detector.new()               // 2. use it, `::` becomes `.`
+            defer d.free()
+            if d.detect_lang("Où est la gare ?") is .Some(lang) {
+                std.sys.Stdio.write_out("${lang.eng_name()}\n")?
+            }
         }
     }
 
@@ -39,14 +41,14 @@ pub fn guide_text() -> str {
 
 - Only names inside `provide { }` or `needs { }` are installed, from crates.io.
 - `rust-stemmers` is `tetanus.rust_stemmers`.
-- A function that calls a crate says so: `fn f() needs { tetanus.regex }`.
+- A function that calls a crate says so: `fn f() needs { tetanus.whatlang }`.
 - Without the wrapper (`tetanus on`), run `tetanus build` once after naming a new crate.
 
 ## Finding out what a crate has
-    tetanus add regex               (if the code does not name it yet)
-    tetanus list regex              everything
-    tetanus list regex find         only what has `find` in its name
-    tetanus list regex --json       for programs
+    tetanus add whatlang            (if the code does not name it yet)
+    tetanus list whatlang           everything
+    tetanus list whatlang detect    only what has `detect` in its name
+    tetanus list whatlang --json    for programs
 Signatures are exact Blood. Trust them over memory of the Rust docs.
 
 ## When a function is missing

@@ -48,20 +48,20 @@ const ground = (y = 560) => `<rect width="${W}" height="${H}" fill="#1b0b0f"/><c
 
 const MONO = 'DejaVu Sans Mono, monospace'
 const O = '#f0a15e', G = '#a9d6a5', P = '#ff8a98'
-// What the film types. It is a real program: these lines print `Hi Sam true`.
+// What the film types. It is a real program, and prints what the film shows.
 const code = [
-  [['provide', P], [' { ', CREAM], ['tetanus.regex', O], [', ', CREAM], ['tetanus.ammonia', O], [' } {', CREAM]],
-  [['    let safe = ', CREAM], ['ammonia', O], ['.clean(', CREAM], ['"Hi Sam<script>bad()<\/script>"', G], [')', CREAM]],
-  [['    let re = ', CREAM], ['regex', O], ['.Regex.new(', CREAM], ['"[0-9]+"', G], [')?', CREAM]],
-  [['    defer re.free()', CREAM]],
-  [['    std.sys.Stdio.write_out(', CREAM], ['"$safe ${', G], ['re.is_match(', CREAM], ['"room 42"', G], [')', CREAM], ['}\\n"', G], [')?', CREAM]],
+  [['provide', P], [' { ', CREAM], ['tetanus.ammonia', O], [', ', CREAM], ['tetanus.whatlang', O], [' } {', CREAM]],
+  [['    let text = ', CREAM], ['ammonia', O], ['.clean(', CREAM], ['"Où est la gare ?<script>bad()<\/script>"', G], [')', CREAM]],
+  [['    if ', CREAM], ['whatlang', O], ['.detect_lang(text) is .Some(lang) {', CREAM]],
+  [['        std.sys.Stdio.write_out(', CREAM], ['"${', G], ['lang.eng_name()', CREAM], ['}: $text\\n"', G], [')?', CREAM]],
+  [['    }', CREAM]],
   [['}', CREAM]],
 ]
 const short = [
-  [['provide', P], [' { ', CREAM], ['tetanus.regex', O], [' } {', CREAM]],
-  [['    let re = ', CREAM], ['regex', O], ['.Regex.new(', CREAM], ['"[0-9]+"', G], [')?', CREAM]],
-  [['    defer re.free()', CREAM]],
-  [['    re.is_match(', CREAM], ['"room 42"', G], [')  ', CREAM], ['// true', '#a77']],
+  [['provide', P], [' { ', CREAM], ['tetanus.whatlang', O], [' } {', CREAM]],
+  [['    let text = ', CREAM], ['"Où est la gare ?"', G]],
+  [['    ', CREAM], ['whatlang', O], ['.detect_lang(text)', CREAM]],
+  [["    // it's French", '#a77']],
   [['}', CREAM]],
 ]
 function card(x, y, w, h, title, body) {
@@ -118,13 +118,13 @@ function film(t) {
   } else if (t < 14.4) {
     const k = t - 7.1, o = ease((k - .1) / .35), run = 3.1, mono = (y, str, more = {}) => text(68, y, str, 28, { font: MONO, w: 400, ls: 0, ...more })
     s += `<g opacity="${o}" transform="translate(0 ${24 * (1 - o)})">${text(42, 70, `Name a Rust crate.<tspan opacity="${ease((k - run) / .3)}"> Run it.</tspan>`, 50, { w: 750 })}
-      ${card(36, 98, 1208, 338, 'main.blood', typed(68, 184, Math.floor((k - .4) * 105), 28, 45))}`
+      ${card(36, 98, 1208, 338, 'main.blood', typed(68, 184, Math.floor((k - .4) * 105), 27, 45))}`
     if (k > run - .1) {
       const q = k - run
       s += card(36, 456, 1208, 236, 'terminal', mono(538, `<tspan fill="#a77">$ </tspan>${'blood run'.slice(0, Math.max(0, Math.floor(q * 24)))}`)
         + (q > .7 ? mono(583, 'tetanus: installing the Rust crate `ammonia`', { fill: O }) : '')
-        + (q > 1 ? mono(628, 'tetanus: installing the Rust crate `regex`', { fill: O }) : '')
-        + (q > 1.6 ? mono(673, 'Hi Sam true', { fill: G, w: 700 }) : ''))
+        + (q > 1 ? mono(628, 'tetanus: installing the Rust crate `whatlang`', { fill: O }) : '')
+        + (q > 1.6 ? mono(673, 'French: Où est la gare ?', { fill: G, w: 700 }) : ''))
     }
     s += '</g>' + drop(640 + 480 * ease(k / .6), 560 + 128 * ease(k / .6), 1.15 - .25 * ease(k / .6), { mood: 'proud', rust: 1, nailed: 1, blink: k % 1.7 > 1.58 })
   } else {

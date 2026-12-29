@@ -104,7 +104,7 @@ priv fn sync(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
 priv fn build(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
     let p = open(o)?
     if p.uses.len() == 0 && p.files()?.len() == 0 {
-        fail Stop { message: "nothing to build: no Blood code here mentions `tetanus.some_crate`. Try `provide { tetanus.regex } { .. }`" }
+        fail Stop { message: "nothing to build: no Blood code here mentions `tetanus.some_crate`. Try `provide { tetanus.whatlang } { .. }`" }
     }
     let plan = p.make()?
     if o.json { say(json_of(plan, []))? }

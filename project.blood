@@ -291,7 +291,7 @@ pub fn Project.install_one(p: Project, n: str) needs { std.sys.Host } fails { St
 /// Refuses names that would clash in Blood, or that look like a slip.
 priv fn Project.check_name(p: Project, n: str) fails { Stop } {
     if n == "rust" || n == "Rust" || n == "std" || n == "core" || n == "alloc" {
-        fail Stop { message: "`tetanus.$n` is not a crate. Name a crate, as in `provide { tetanus.regex } { .. }`, or your own file, as in rust/billing.rs and `tetanus.billing`" }
+        fail Stop { message: "`tetanus.$n` is not a crate. Name a crate, as in `provide { tetanus.whatlang } { .. }`, or your own file, as in rust/billing.rs and `tetanus.billing`" }
     }
     if slip_of(n) is .Some(k) {
         fail Stop { message: "`tetanus.$n` was not installed: did you mean `tetanus.$k`? If `$n` is right, run `tetanus add $n`" }

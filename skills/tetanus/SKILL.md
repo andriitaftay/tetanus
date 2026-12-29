@@ -3,7 +3,7 @@ name: tetanus
 description: Use Rust crates from Blood code. Read this when a Blood project needs a library Blood does not have, mentions `tetanus.`, or has a rust/ folder with a Cargo.toml.
 ---
 
-Check `blood pkg search WORD` first: Blood's own packages need no Rust.
+Check `blood guide packages` first: Blood's own packages (`regex`, `csv` and many more) need no Rust.
 
 Otherwise name the crate in `provide`, then ask what it offers before writing calls:
 
