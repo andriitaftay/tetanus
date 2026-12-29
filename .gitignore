@@ -15,3 +15,4 @@
 /examples/*/rust/gen/
 /examples/*/rust/lib.rs
 /examples/*/rust/target/
+/cargo-tetanus/target/

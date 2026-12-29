@@ -12,17 +12,12 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Install Blood
-        run: |
-          curl -fsSL https://blood-lang.org/install.sh -o install-blood.sh
-          sh install-blood.sh --version 0.0.25
-          echo "$HOME/.tetanus/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/blood
+      - run: echo "$HOME/.tetanus/bin" >> "$GITHUB_PATH"
+      - run: cargo-tetanus/bundle.sh --check
       - run: ./embed.sh --check
-      - run: PATH="$HOME/.blood/bin:$PATH" ./install.sh --no-wrap
+      - run: ./install.sh --no-wrap
       - run: blood test
       - name: Tests with the wrapper on
         run: |
@@ -30,3 +25,5 @@ jobs:
           tetanus doctor
           (cd tests/helpers && "$HOME/.tetanus/bin/blood" test)
           (cd tests/crates && "$HOME/.tetanus/bin/blood" test)
+      - name: The crate for crates.io installs and works
+        run: PATH="$HOME/.blood/bin:$PATH" cargo-tetanus/try.sh

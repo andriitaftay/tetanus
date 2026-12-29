@@ -25,6 +25,12 @@ the scanner may be optimistic: rustc has the last word.
     cd tests/helpers && tetanus build && blood test
     cd tests/crates && tetanus build && blood test
 
+    cargo-tetanus/bundle.sh                 # after any change to the tool: repacks it for crates.io
+    cargo-tetanus/try.sh                    # installs from that package and uses it
+
+To release: set the same version in `cargo-tetanus/Cargo.toml` (and its `Cargo.lock`), `main.blood` and `package.blood`,
+run `cargo-tetanus/bundle.sh`, push, then run the Release workflow.
+
 After changing `rust/scanner*` or the generators, run `tetanus build` here twice (the first run still uses the old
 tool) and commit `rust/gen`. If a bad generator breaks that, `git checkout rust/gen` brings back a working one.
 
