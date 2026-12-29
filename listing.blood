@@ -1,0 +1,82 @@
+namespace tetanus_cli
+
+pub fn full_name(f: scanner.Func) -> str {
+    if f.owner == "" { "${f.ns}.${f.name}" } else { "${f.ns}.${f.owner}.${f.name}" }
+}
+
+@derive(std.Json) pub struct Report { functions: Vec<Listed>, types: Vec<Named>, skipped: Vec<Left> }
+@derive(std.Json) pub struct Listed { name: str, signature: str, docs: str }
+@derive(std.Json) pub struct Named { name: str, kind: str, fields: Vec<str>, docs: str }
+@derive(std.Json) pub struct Left { item: str, reason: str }
+
+priv fn wanted(want: Vec<str>, name: str) -> bool { want.len() == 0 || want.contains(top(name)) }
+
+priv fn plain(t: str) -> str { std.text.replace(std.text.replace(t, "std.Vec<", "Vec<"), "std.Option<", "Option<") }
+
+/// The fields of a struct or the cases of an enum, in Blood syntax.
+priv fn parts(plan: Plan, t: scanner.Ty) -> Vec<str> {
+    let out = Vec.new<str>()
+    for f in t.fields { out.push("${f.name}: ${plain(plan.ty(f.ty).blood)}") }
+    for v in t.variants {
+        let one = v.name.clone()
+        for i in 0..v.fields.len() {
+            one.push(if i == 0 { " { " } else { ", " })
+            one.push("${v.fields[i].name}: ${plain(plan.ty(v.fields[i].ty).blood)}")
+        }
+        if v.fields.len() > 0 { one.push(" }") }
+        out.push(one)
+    }
+    out
+}
+
+pub fn json_of(plan: Plan, want: Vec<str>) -> str {
+    let functions = Vec.new<Listed>()
+    for i in 0..plan.api.funcs.len() {
+        let f = plan.api.funcs[i]
+        if plan.has("f$i") && wanted(want, f.ns) {
+            functions.push(Listed { name: full_name(f), signature: "fn ${plain(signature(plan, f))}", docs: f.docs.clone() })
+        }
+    }
+    let types = Vec.new<Named>()
+    for t in plan.api.types {
+        if t.ns == "" || t.kind == "unused" || !wanted(want, t.ns) { continue }
+        let kind = if is_boxed(t.kind) { "linear struct, release with .free()" } else if t.kind == "enum" { "enum" } else { "struct" }
+        types.push(Named { name: t.blood.clone(), kind: kind.clone(), fields: parts(plan, t), docs: t.docs.clone() })
+    }
+    let skipped = Vec.new<Left>()
+    for s in plan.api.skipped {
+        if wanted(want, s.item) { skipped.push(Left { item: s.item.clone(), reason: s.reason.clone() }) }
+    }
+    let text = std.json.encode(Report { functions, types, skipped })
+    "${std.json.format_pretty(text) ?? text}\n"
+}
+
+pub fn listing(plan: Plan, want: Vec<str>, text: str) -> str {
+    let out = ""
+    let hit: u64 = 0
+    for t in plan.api.types {
+        if t.ns == "" || t.kind == "unused" || !wanted(want, t.ns) || !t.blood.contains(text) { continue }
+        if is_boxed(t.kind) { out.push("linear struct ${t.blood}   // release with .free()\n") }
+        else {
+            let word = if t.kind == "enum" { "enum" } else { "struct" }
+            out.push("$word ${t.blood} { ${std.text.join(parts(plan, t), ", ")} }\n")
+        }
+        hit += 1
+    }
+    if hit > 0 { out.push("\n") }
+    for i in 0..plan.api.funcs.len() {
+        let f = plan.api.funcs[i]
+        if !plan.has("f$i") || !wanted(want, f.ns) || !full_name(f).contains(text) { continue }
+        out.push("fn ${f.ns}.${plain(signature(plan, f))}\n")
+        hit += 1
+    }
+    let skipped = ""
+    for s in plan.api.skipped {
+        if wanted(want, s.item) && s.item.contains(text) { skipped.push("//   ${s.item}: ${s.reason}\n") }
+    }
+    if skipped != "" {
+        out.push("\n// Not available as they are, and why. A small function in a rust/*.rs file of yours can use them.\n$skipped")
+    }
+    if hit == 0 && skipped == "" { out.push("nothing found\n") }
+    out
+}

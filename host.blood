@@ -1,0 +1,47 @@
+namespace tetanus_cli
+
+// Small helpers over the host, which turn every failure into a `Stop` that says what to do.
+
+priv fn say(text: str) needs { std.sys.Stdio } fails { Stop } {
+    try { std.sys.Stdio.write_out(text)? } catch { std.sys.IoError { .. } => fail Stop { message: "cannot write to stdout" } }
+}
+
+/// Progress goes to stderr, so output that a program reads stays clean.
+priv fn note(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("tetanus: $text") }
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    try { std.sys.Fs.read_text(path)? } catch { _ => fail Stop { message: "cannot read $path" } }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Writes only what changed, so cargo and Blood can keep their caches.
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { Stop } {
+    if exists(path) && (std.sys.Fs.read_text(path) ?? "") == text { return }
+    try {
+        let dir = std.path.parent(path) ?? ""
+        if dir != "" { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.Fs.write_atomic(path, text)?
+    } catch { std.sys.IoError { .. } => fail Stop { message: "cannot write $path" } }
+}
+
+/// Runs a program. `show` lets its messages through to the terminal.
+priv fn exec(program: str, args: Vec<str>, cwd: str, show: bool) -> std.sys.Output needs { std.sys.Process } fails { Stop } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.cwd = cwd.clone()
+    if show { c.stderr = std.sys.Stream.Inherit }
+    try { std.sys.Process.run_status(c)? } catch {
+        std.sys.IoError { .. } => fail Stop { message: "cannot run `$program`; is it installed and on PATH? (`tetanus doctor` checks)" }
+    }
+}
+
+priv fn ok(out: std.sys.Output) -> bool { out.status == std.sys.Exit.Code { code: 0 } }
+
+priv fn before(text: str, mark: str) -> str {
+    let i = std.text.find(text, mark) ?? text.len()
+    text[..i].clone()
+}
+
+/// Entries of a folder, or none if it cannot be read.
+priv fn entries(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } { std.sys.Fs.list(dir) ?? Vec.new() }

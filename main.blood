@@ -1,0 +1,264 @@
+namespace tetanus_cli
+
+pub const VERSION: str = "0.1.0"
+
+/// Why a command stopped, written for the person or agent who ran it.
+@derive(Eq, Show) pub struct Stop { message: str }
+
+/// What a command was asked to do, after its options are taken out of `rest`.
+pub struct Opts {
+    json: bool = false
+    dir: str = "."
+    /// Passed on to `cargo add`.
+    cargo: Vec<str> = []
+    rest: Vec<str> = []
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { tetanus.scanner } {
+        try {
+            run_cli(args_of())?
+            0
+        } catch {
+            Stop { message } => {
+                std.sys.Stdio.eprintln("tetanus: $message")
+                1
+            }
+        }
+    }
+}
+
+priv fn args_of() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    let i: u64 = 0
+    while true {
+        let a = std.sys.Env.arg(i)
+        if a is .Some(v) { out.push(v.clone()) } else { return out }
+        i += 1
+    }
+    out
+}
+
+priv fn takes_value(a: str) -> bool {
+    let all: Vec<str> = ["-F", "--features", "--git", "--branch", "--tag", "--rev", "--path", "--rename"]
+    all.contains(a)
+}
+
+/// Splits options from words.
+pub fn parse(args: Vec<str>) -> Opts fails { Stop } {
+    let o = Opts {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        let value = args.get(i + 1) ?? ""
+        i += 1
+        if a == "--json" { o.json = true }
+        else if a == "-h" || a == "--help" { o.rest = ["help"] }
+        else if a == "-V" || a == "--version" { o.rest = ["version"] }
+        else if a == "-C" {
+            if value == "" { fail Stop { message: "-C needs a folder" } }
+            o.dir = value
+            i += 1
+        }
+        else if a == "--no-default-features" { o.cargo.push(a) }
+        else if takes_value(a) {
+            if value == "" { fail Stop { message: "$a needs a value" } }
+            o.cargo.push(a)
+            o.cargo.push(value)
+            i += 1
+        }
+        else if a.starts_with("-") { fail Stop { message: "unknown option $a (see `tetanus help`)" } }
+        else { o.rest.push(a) }
+    }
+    o
+}
+
+priv fn run_cli(args: Vec<str>) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let o = parse(args)?
+    let cmd = o.rest.get(0) ?? "help"
+    if cmd == "help" { say(help_text())? }
+    else if cmd == "version" { say("tetanus $VERSION\n")? }
+    else if cmd == "guide" { say(guide_text())? }
+    else if cmd == "doctor" { doctor(o)? }
+    else if cmd == "on" { turn_on()? }
+    else if cmd == "off" { turn_off()? }
+    else if cmd == "sync" { sync(o)? }
+    else if cmd == "add" { add(o)? }
+    else if cmd == "remove" { remove(o)? }
+    else if cmd == "build" { build(o)? }
+    else if cmd == "list" { list(o)? }
+    else { fail Stop { message: "unknown command `$cmd` (see `tetanus help`)" } }
+}
+
+// ---- commands ----
+
+/// What `blood run` does first. Quiet and quick when the Rust side has not changed.
+priv fn sync(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let p = try { open(o)? } catch { Stop { .. } => return }
+    if p.uses.len() == 0 && !exists(p.path("rust/Cargo.toml")) { return }
+    let last = std.sys.Fs.read_text(p.path("rust/gen/stamp")) ?? ""
+    if last != "" && last == p.stamp()? { return }
+    let _ = p.make()?
+}
+
+priv fn build(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let p = open(o)?
+    if p.uses.len() == 0 && p.files()?.len() == 0 {
+        fail Stop { message: "nothing to build: no Blood code here mentions `tetanus.some_crate`. Try `provide { tetanus.regex } { .. }`" }
+    }
+    let plan = p.make()?
+    if o.json { say(json_of(plan, []))? }
+}
+
+priv fn add(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let p = open(o)?
+    if o.rest.len() < 2 && o.cargo.len() == 0 {
+        fail Stop { message: "usage: tetanus add CRATE[@VERSION].. [-F FEATURES] [--rename NAME] [--git URL] [--path DIR]" }
+    }
+    p.start()?
+    let specs = Vec.new<str>()
+    for i in 1..o.rest.len() { specs.push(o.rest[i].clone()) }
+    let cargo_args = Vec.new<str>()
+    let i: u64 = 0
+    while i < o.cargo.len() {
+        cargo_args.push(o.cargo[i].clone())
+        // cargo runs inside rust/, so a relative path has to be written from there.
+        if o.cargo[i] == "--path" && i + 1 < o.cargo.len() {
+            i += 1
+            cargo_args.push(std.sys.Fs.resolve(o.cargo[i]) ?? o.cargo[i].clone())
+        }
+        i += 1
+    }
+    if cargo_args.len() == 0 {
+        for s in specs { if helper(s) != "" { p.install_one(s)? } else { p.install([s.clone()], [])? } }
+    } else { p.install(specs, cargo_args)? }
+    for s in specs {
+        let name = std.text.replace(before(s, "@"), "-", "_")
+        let i = std.text.find("${std.text.join(o.cargo, " ")} ", "--rename ") ?? 999999
+        let shown = if i == 999999 { name } else { before("${std.text.join(o.cargo, " ")} "[i + 9..].clone(), " ") }
+        note("added. In Blood: provide { tetanus.$shown } { $shown.. }   (`tetanus list $shown` shows what it has)")
+    }
+    if p.uses.len() > 0 { let _ = p.make()? }
+}
+
+priv fn remove(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let p = open(o)?
+    if o.rest.len() < 2 { fail Stop { message: "usage: tetanus remove CRATE.." } }
+    p.start()?
+    for i in 1..o.rest.len() {
+        let name = o.rest[i].clone()
+        if p.uses.contains(std.text.replace(name, "-", "_")) {
+            fail Stop { message: "your Blood code still uses `tetanus.$name`; take that out first" }
+        }
+        p.cargo(["remove", "--quiet", name.clone(), "--package", "glue"], "cannot remove `$name`")?
+    }
+    if p.uses.len() > 0 { let _ = p.make()? }
+}
+
+priv fn list(o: Opts) needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let p = open(o)?
+    let want = Vec.new<str>()
+    let name = std.text.replace(o.rest.get(1) ?? "", "-", "_")
+    let text = o.rest.get(2) ?? ""
+    let plan = if name == "" || p.uses.contains(name) { p.make()? } else { p.preview(name)? }
+    if name != "" { want.push(name.clone()) }
+    if o.json { return say(json_of(plan, want))? }
+    say(listing(plan, want, text))?
+}
+
+// ---- the `blood` wrapper ----
+
+priv fn tool_dir() -> str needs { std.sys.Env } fails { Stop } {
+    let set = std.sys.Env.var("TETANUS_HOME") ?? ""
+    if set != "" { return "$set/bin" }
+    let home = std.sys.Env.var("HOME") ?? (std.sys.Env.var("USERPROFILE") ?? "")
+    if home == "" { fail Stop { message: "HOME is not set" } }
+    "${std.text.replace(home, "\\", "/")}/.tetanus/bin"
+}
+
+priv fn windows() -> bool { std.os.target_os() == 2 }
+
+priv fn turn_on() needs { std.sys.Host } fails { Stop } {
+    let dir = tool_dir()?
+    let me = try { std.sys.Process.self_path()? } catch { std.sys.IoError { .. } => fail Stop { message: "cannot find my own path" } }
+    if windows() { write("$dir/blood.cmd", wrapper_cmd(me))? }
+    else {
+        write("$dir/blood", wrapper_sh(me))?
+        let _ = exec("chmod", ["755", "$dir/blood"], ".", false)?
+    }
+    let path = std.sys.Env.var("PATH") ?? ""
+    note("on: `blood run`, `build`, `test` and `check` now prepare the Rust crates your code uses.")
+    if !path.contains(dir) { note("Put this first on your PATH, in your shell's startup file:\n  export PATH=\"$dir:$$PATH\"") }
+}
+
+priv fn turn_off() needs { std.sys.Host } fails { Stop } {
+    let dir = tool_dir()?
+    for f in ["$dir/blood", "$dir/blood.cmd"] {
+        if exists(f) { try { std.sys.Fs.remove(f)? } catch { std.sys.IoError { .. } => fail Stop { message: "cannot remove $f" } } }
+    }
+    note("off: `blood` is untouched again. Run `tetanus build` yourself when the Rust side changes.")
+}
+
+priv fn wrapper_sh(me: str) -> str {
+    std.text.replace(r#"#!/bin/sh
+# Made by `tetanus on`; `tetanus off` removes it. Prepares Rust crates, then runs the real blood.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+PATH=$(printf %s "$PATH" | tr ':' '\n' | grep -vxF -- "$here" | paste -sd: -)
+export PATH
+for word in "$@"; do
+    case $word in
+        run|build|test|check|bench|profile|lint) "TETANUS" sync || exit 1; break ;;
+        -*) ;;
+        *) break ;;
+    esac
+done
+exec blood "$@"
+"#, "TETANUS", me)
+}
+
+priv fn wrapper_cmd(me: str) -> str {
+    std.text.replace(r#"@echo off
+rem Made by `tetanus on`; `tetanus off` removes it. Prepares Rust crates, then runs the real blood.
+setlocal EnableDelayedExpansion
+set "PATH=!PATH:%~dp0;=!"
+set "HERE=%~dp0"
+set "PATH=!PATH:%HERE:~0,-1%;=!"
+for %%v in (run build test check bench profile lint) do if "%1"=="%%v" (
+    "TETANUS" sync
+    if errorlevel 1 exit /b 1
+)
+blood %*
+exit /b %errorlevel%
+"#, "TETANUS", std.text.replace(me, "/", "\\"))
+}
+
+// ---- doctor ----
+
+@derive(std.Json) pub struct Tool { name: str, found: bool, version: str, fix: str }
+
+priv fn doctor(o: Opts) needs { std.sys.Host } fails { Stop } {
+    let tools = Vec.new<Tool>()
+    let wants = [
+        ("blood", "install Blood: https://blood-lang.org"),
+        ("cargo", "install Rust: https://rustup.rs"),
+        ("rustc", "install Rust: https://rustup.rs"),
+        ("clang", "install Clang 16 or newer (macOS: xcode-select --install)"),
+    ]
+    let bad = false
+    for w in wants {
+        let text = try { exec(w.0, ["--version"], ".", false)?.stdout.clone() } catch { Stop { .. } => "" }
+        let version = before(text, "\n")
+        if version == "" { bad = true }
+        tools.push(Tool { name: w.0.clone(), found: version != "", version, fix: w.1.clone() })
+    }
+    let on = exists("${tool_dir()?}/blood") || exists("${tool_dir()?}/blood.cmd")
+    let active = on && (std.sys.Env.var("PATH") ?? "").contains(tool_dir()?)
+    tools.push(Tool { name: "blood wrapper", found: active, version: "on", fix: "run `tetanus on` for automatic installs, or `tetanus build` by hand" })
+    if o.json { say("${std.json.encode(tools)}\n")? }
+    else {
+        for t in tools {
+            if t.found { say("ok       ${t.name}: ${t.version}\n")? } else { say("missing  ${t.name}: ${t.fix}\n")? }
+        }
+    }
+    if bad { fail Stop { message: "some tools are missing" } }
+}

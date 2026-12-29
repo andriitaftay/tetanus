@@ -1,0 +1,56 @@
+namespace crates
+
+test "ammonia" {
+    provide { tetanus.ammonia } {
+        assert ammonia.clean("Hi <b>Sam</b><script>steal()</script>") == "Hi <b>Sam</b>"
+    }
+}
+
+test "regex" {
+    provide { tetanus.regex } {
+        let re = regex.Regex.new("([a-z]+)@([a-z]+)")?
+        defer re.free()
+        let text = "to: sam@home, kim@work"
+        assert re.is_match(text)
+        if re.find(text) is .Some(m) { assert m.as_str == "sam@home" && m.start == 4 } else { assert false }
+        let all = re.captures_iter(text)
+        assert all.len() == 2
+        if all[1].iter[2] is .Some(host) { assert host.as_str == "work" } else { assert false }
+        let e = try { regex.Regex.new("(")?.free(); "" } catch { tetanus.Error { message } => message }
+        assert e.contains("unclosed group")
+    }
+}
+
+test "chrono" {
+    provide { tetanus.chrono } {
+        let d = chrono.NaiveDate.parse_from_str("2026-12-29", "%Y-%m-%d")?
+        defer d.free()
+        assert d.to_str() == "2026-12-29"
+        let t = chrono.Utc.now()
+        defer t.free()
+        assert t.to_rfc3339().contains("T")
+    }
+}
+
+test "semver and uuid" {
+    provide { tetanus.semver, tetanus.uuid } {
+        let want = semver.VersionReq.parse("^1.2")?
+        defer want.free()
+        let v = semver.Version.parse("1.9.0")?
+        defer v.free()
+        assert want.matches(v)
+        let id = uuid.Uuid.parse_str("67e55044-10b1-426f-9247-bb680e5fe0c8")?
+        defer id.free()
+        assert id.get_version_num() == 4
+    }
+}
+
+test "url" {
+    provide { tetanus.url } {
+        let u = url.Url.parse("https://sam@example.com:8080/a?b=c#d")?
+        defer u.free()
+        assert u.host_str() == .Some("example.com") && u.port() == .Some(8080) && u.query() == .Some("b=c")
+        u.set_path("/new")
+        assert u.as_str() == "https://sam@example.com:8080/new?b=c#d"
+    }
+}

@@ -1,0 +1,52 @@
+namespace tetanus_cli
+
+priv fn uses(code: str) -> str { std.text.join(mentions(code).uses, " ") }
+
+test "finds crates in provide and needs" {
+    assert uses("fn main() needs { std.sys.Stdio, tetanus.csv } { provide { tetanus.regex, tetanus . url } { x() } }") == "csv regex url"
+    assert uses("provide {\n    // later: tetanus.old\n    tetanus.regex,\n    tetanus.r#test\n} {}") == "regex test"
+}
+
+test "installs nothing named anywhere else" {
+    assert uses("let p = \"rust/tetanus.blood\"") == ""
+    assert uses("// provide { tetanus.regex }") == ""
+    assert uses("provide { x.tetanus.regex } {}") == ""
+    assert uses("fails { tetanus.Error }") == ""
+    assert uses("tetanus.regex.tt_f0()") == ""
+    assert uses("let a = \"provide { tetanus.evil }\"") == ""
+    assert uses("let a = r#\"provide { \"tetanus.evil\" } provide { tetanus.evil }\"#") == ""
+}
+
+test "reads through strings that hold code that holds strings" {
+    assert uses("let a = \"$${f(\"provide { tetanus.evil }\")} provide { tetanus.evil }\"\nprovide { tetanus.good } {}") == "good"
+    assert uses("let q = '\"'\nprovide { tetanus.good } {}\nlet r = '\"'") == "good"
+    assert uses("let q = \"\\\"\"\nprovide { tetanus.good } {}") == "good"
+    assert uses("let q = \"$$$${\"\nprovide { tetanus.good } {}") == "good"
+}
+
+test "knows the project's namespaces" {
+    let own = mentions("namespace shop.cart\nfn f() {}\nnamespace regex\n").own
+    assert own.len() == 2
+    assert own[0] == "shop" && own[1] == "regex"
+}
+
+test "spots likely slips, and lets real names through" {
+    assert slip_of("ammonla") == .Some("ammonia")
+    assert slip_of("rgeex") == .Some("regex")
+    assert slip_of("regex") == .None
+    assert slip_of("geo_types") == .None
+}
+
+test "options" {
+    let words: Vec<str> = ["add", "regex@1", "-F", "unicode", "-C", "x"]
+    let o = parse(words)?
+    assert o.dir == "x" && o.rest.len() == 2 && o.cargo[1] == "unicode"
+    let bad: Vec<str> = ["add", "--nope"]
+    assert (try parse(bad)) is .Err(_)
+}
+
+test "workspace members" {
+    let w = "Workspace { members: [\".\", \"app\", \"pkg/*\", \"lib/**\"] }"
+    assert is_member(w, "app") && is_member(w, "pkg/a") && is_member(w, "lib/a/b")
+    assert !is_member(w, "tests/x") && !is_member(w, "pkg/a/b") && !is_member(w, "application")
+}

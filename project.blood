@@ -1,0 +1,515 @@
+namespace tetanus_cli
+
+/// A Blood project and what it asks of Rust.
+pub struct Project {
+    root: str
+    /// Every NAME the Blood code provides or needs as `tetanus.NAME`, sorted.
+    uses: Vec<str>
+    /// Folders of the packages that do so, relative to `root`.
+    packages: Vec<str>
+    /// First parts of the project's own namespaces, which a crate may not share.
+    own: Vec<str>
+}
+
+pub fn Project.path(p: Project, rel: str) -> str { std.path.join(p.root, rel) }
+
+/// Finds the project around `o.dir` and reads its Blood code.
+pub fn open(o: Opts) -> Project needs { std.sys.Fs } fails { Stop } {
+    let here = try { std.sys.Fs.resolve(o.dir)? } catch { std.sys.IoError { .. } => fail Stop { message: "no folder ${o.dir}" } }
+    let root = ""
+    let at = here.clone()
+    while true {
+        if exists(std.path.join(at, "workspace.blood")) {
+            // A package that the workspace does not list is a project of its own.
+            let rel = if root == "" { "." } else { std.path.relative(at, root) }
+            if rel == "." || is_member(std.sys.Fs.read_text(std.path.join(at, "workspace.blood")) ?? "", rel) { root = at.clone() }
+            break
+        }
+        if root == "" && exists(std.path.join(at, "package.blood")) { root = at.clone() }
+        let up = std.path.parent(at) ?? ""
+        if up == "" || up == at { break }
+        at = up
+    }
+    if root == "" { fail Stop { message: "no package.blood here or above. Start a project with `blood new my_app`" } }
+    let p = Project { root, uses: [], packages: [], own: [] }
+    p.walk(std.sys.Fs.read_text(p.path("workspace.blood")) ?? "", "", "")
+    p.uses.sort()
+    p
+}
+
+/// `home` is the folder of the package that `dir` belongs to.
+priv fn Project.walk(mut p: Project, members: str, dir: str, home: str) needs { std.sys.Fs } {
+    let list = entries(p.path(dir))
+    let mine = home.clone()
+    for e in list {
+        if dir != "" && e.name == "workspace.blood" { return }
+        if e.name == "package.blood" {
+            if dir != "" && !is_member(members, dir) { return }
+            mine = dir.clone()
+        }
+    }
+    for e in list {
+        let rel = if dir == "" { e.name.clone() } else { "$dir/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir {
+            let skip = e.name.starts_with(".") || e.name == "target" || e.name == "node_modules" || rel == "rust"
+            if !skip { p.walk(members, rel, mine) }
+        } else if e.name.ends_with(".blood") && e.name != "package.blood" && e.name != "workspace.blood" {
+            let words = mentions(std.sys.Fs.read_text(p.path(rel)) ?? "")
+            for n in words.own { if !p.own.contains(n) { p.own.push(n.clone()) } }
+            for n in words.uses {
+                if !p.uses.contains(n) { p.uses.push(n.clone()) }
+                if !p.packages.contains(mine) { p.packages.push(mine.clone()) }
+            }
+        }
+    }
+}
+
+/// Whether the workspace file lists the folder, by name or as `pkg/*` or `pkg/**`.
+pub fn is_member(workspace: str, dir: str) -> bool {
+    let at: u64 = 0
+    for part in std.text.split(workspace, "\"") {
+        at += 1
+        if at % 2 == 1 { continue }
+        let m = if part.starts_with("./") { part[2..].clone() } else { part.clone() }
+        if m == dir { return true }
+        if m.ends_with("/**") && dir.starts_with(m[..m.len() - 2]) { return true }
+        if m.ends_with("/*") && dir.starts_with(m[..m.len() - 1]) && !dir[m.len() - 1..].contains("/") { return true }
+    }
+    false
+}
+
+pub struct Words { uses: Vec<str>, own: Vec<str> }
+
+priv fn wordy(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+/// Crates the code asks for, as `tetanus.NAME` inside `provide { .. }` or `needs { .. }`, and the
+/// project's own namespaces. Nothing else counts, since every name found here gets installed.
+pub fn mentions(code: str) -> Words {
+    let out = Words { uses: [], own: [] }
+    let s = std.bytes.of_str(code)
+    let n = s.len()
+    let i: u64 = 0
+    let last = ""
+    let dotted = false
+    let asking = false
+    while i < n {
+        let c = s[i]
+        if c == '/' && i + 1 < n && s[i + 1] == '/' {
+            while i < n && s[i] != '\n' { i += 1 }
+        }
+        else if c == '"' || c == '\'' || (c == 'r' && raw_end(s, i) > 0) {
+            i = quoted_end(s, i)
+            last = ""
+            dotted = false
+        }
+        else if wordy(c) {
+            // `r#test` is the name `test`.
+            if c == 'r' && i + 2 < n && s[i + 1] == '#' && wordy(s[i + 2]) { i += 2 }
+            let start = i
+            while i < n && wordy(s[i]) { i += 1 }
+            let word = std.text.from_utf8_lossy(s[start..i])
+            if dotted {
+                if asking && last == "tetanus" && word != "tt_codec" && !out.uses.contains(word) { out.uses.push(word) }
+                // `x.tetanus.y` is about something else.
+                last = ""
+            }
+            else {
+                if last == "namespace" && !out.own.contains(word) { out.own.push(word.clone()) }
+                last = word
+            }
+            dotted = false
+        }
+        else {
+            if c == '.' { dotted = true }
+            else if c != ' ' && c != '\n' && c != '\r' && c != '\t' {
+                if c == '{' && (last == "provide" || last == "needs") { asking = true }
+                if c == '}' { asking = false }
+                last = ""
+                dotted = false
+            }
+            i += 1
+        }
+    }
+    out
+}
+
+/// Where the string or character that starts at `i` ends. Text can hold code in `${ .. }`, and that
+/// code can hold text.
+priv fn quoted_end(s: [u8], i: u64) -> u64 {
+    let raw = if s[i] == 'r' { raw_end(s, i) } else { 0 }
+    if raw > 0 { return raw }
+    let mark = s[i]
+    let j = i + 1
+    while j < s.len() && s[j] != mark {
+        if s[j] == '\\' { j += 2 }
+        else if mark == '"' && s[j] == '$' && j + 1 < s.len() && s[j + 1] == '$' { j += 2 }
+        else if mark == '"' && s[j] == '$' && j + 1 < s.len() && s[j + 1] == '{' {
+            let depth: u64 = 1
+            j += 2
+            while j < s.len() && depth > 0 {
+                if s[j] == '"' || s[j] == '\'' { j = quoted_end(s, j) }
+                else {
+                    if s[j] == '{' { depth += 1 }
+                    if s[j] == '}' { depth -= 1 }
+                    j += 1
+                }
+            }
+        }
+        else { j += 1 }
+    }
+    j + 1
+}
+
+/// Where the raw string that starts at `i` ends, or 0 if none starts there.
+priv fn raw_end(s: [u8], i: u64) -> u64 {
+    let j = i + 1
+    while j < s.len() && s[j] == '#' { j += 1 }
+    let hashes = j - i - 1
+    if j >= s.len() || s[j] != '"' { return 0 }
+    j += 1
+    while j < s.len() {
+        if s[j] == '"' {
+            let k: u64 = 0
+            while k < hashes && j + 1 + k < s.len() && s[j + 1 + k] == '#' { k += 1 }
+            if k == hashes { return j + 1 + hashes }
+        }
+        j += 1
+    }
+    s.len()
+}
+
+/// The user's own Rust files: `billing` for `rust/billing.rs`.
+pub fn Project.files(p: Project) -> Vec<str> needs { std.sys.Fs } fails { Stop } {
+    let out = Vec.new<str>()
+    for e in entries(p.path("rust")) {
+        if e.name.ends_with(".rs") && e.name != "lib.rs" && e.name != "build.rs" {
+            out.push(e.name[..e.name.len() - 3].clone())
+        }
+    }
+    out.sort()
+    out
+}
+
+// ---- cargo ----
+
+/// Makes the Rust side of the project, if it has none yet.
+pub fn Project.start(p: Project) needs { std.sys.Host } fails { Stop } {
+    if !exists(p.path("rust/Cargo.toml")) {
+        write(p.path("rust/Cargo.toml"), new_manifest())?
+        p.ignore()?
+    }
+    if !exists(p.path("rust/lib.rs")) { write(p.path("rust/lib.rs"), "\n")? }
+    // Cargo needs the bridge crate to exist before it can read the workspace.
+    if !exists(p.path("rust/gen/bridge/Cargo.toml")) {
+        write(p.path("rust/gen/bridge/src/lib.rs"), "\n")?
+        write(p.path("rust/gen/bridge/Cargo.toml"), "[package]\nname = \"tetanus-bridge\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n")?
+    }
+}
+
+priv fn new_manifest() -> str {
+    r#"# The Rust side of this project, made by tetanus. Yours to edit: versions, features and helper crates.
+# Your own Rust goes next to this file: rust/billing.rs is `tetanus.billing` in Blood.
+[package]
+name = "glue"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+
+[workspace]
+members = ["gen/bridge"]
+"#
+}
+
+priv fn Project.ignore(p: Project) needs { std.sys.Fs } fails { Stop } {
+    let path = p.path(".gitignore")
+    let text = if exists(path) { read(path)? } else { "" }
+    if text.contains("rust/gen/") { return }
+    if text != "" && !text.ends_with("\n") { text.push("\n") }
+    write(path, "${text}# Made by tetanus on every machine\n/rust/gen/\n/rust/lib.rs\n/rust/target/\n")?
+}
+
+/// Runs cargo in `rust/`, and fails with `what` and cargo's own words.
+pub fn Project.cargo(p: Project, args: Vec<str>, what: str) -> str needs { std.sys.Process } fails { Stop } {
+    let out = exec("cargo", args, p.path("rust"), false)?
+    if !ok(out) { fail Stop { message: "$what\n${std.text.trim(out.stderr)}" } }
+    out.stdout.clone()
+}
+
+priv fn Project.metadata(p: Project) -> str needs { std.sys.Process } fails { Stop } {
+    p.cargo(["metadata", "--format-version", "1", "--quiet"], "cargo cannot read rust/Cargo.toml")?
+}
+
+pub fn Project.install(p: Project, specs: Vec<str>, more: Vec<str>) needs { std.sys.Process } fails { Stop } {
+    let args: Vec<str> = ["add", "--package", "glue"]
+    for s in specs { args.push(s.clone()) }
+    for m in more { args.push(m.clone()) }
+    let out = exec("cargo", args, p.path("rust"), false)?
+    if !ok(out) { fail Stop { message: "cargo could not add it\n${std.text.trim(out.stderr)}" } }
+}
+
+/// Installs crates that the code names and the project does not have yet.
+priv fn Project.fetch(p: Project, meta: str, names: Vec<str>) -> bool needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    let mine = p.files()?
+    let added = false
+    for n in names {
+        if mine.contains(n) || scanner.dep_name(meta, n) is .Some(_) { continue }
+        p.check_name(n)?
+        note("installing the Rust crate `$n`")
+        try { p.install_one(n)? } catch {
+            Stop { message } => fail Stop { message: "your code uses `tetanus.$n`, but there is no rust/$n.rs and no crate could be added\n$message" }
+        }
+        added = true
+    }
+    added
+}
+
+/// Adds a crate by name, with a helper file if there is one for it.
+pub fn Project.install_one(p: Project, n: str) needs { std.sys.Host } fails { Stop } {
+    let text = helper(n)
+    let more = Vec.new<str>()
+    let spec = n.clone()
+    if text != "" { spec = tested_version(n) }
+    if n == "rusqlite" {
+        more.push("--features")
+        more.push("bundled")
+    }
+    let one: Vec<str> = [spec]
+    p.install(one, more)?
+    if text != "" {
+        write(p.path("rust/$n.rs"), text)?
+        note("`$n` is mostly Rust traits, so rust/$n.rs was added with functions for Blood; edit it as you like")
+    }
+}
+
+/// Refuses names that would clash in Blood, or that look like a slip.
+priv fn Project.check_name(p: Project, n: str) fails { Stop } {
+    if n == "rust" || n == "Rust" || n == "std" || n == "core" || n == "alloc" {
+        fail Stop { message: "`tetanus.$n` is not a crate. Name a crate, as in `provide { tetanus.regex } { .. }`, or your own file, as in rust/billing.rs and `tetanus.billing`" }
+    }
+    if slip_of(n) is .Some(k) {
+        fail Stop { message: "`tetanus.$n` was not installed: did you mean `tetanus.$k`? If `$n` is right, run `tetanus add $n`" }
+    }
+}
+
+/// The well-known crate that `n` is one typing slip away from, unless `n` is well known itself.
+pub fn slip_of(n: str) -> Option<str> {
+    let known = popular()
+    if known.contains(n) || n.len() < 4 { return .None }
+    for k in known {
+        if std.text.damerau_levenshtein(n, k, 1) is .Some(_) { return .Some(k.clone()) }
+    }
+    .None
+}
+
+/// A crate shares its name with a Blood package or namespace of the project.
+priv fn Project.check_clash(p: Project) needs { std.sys.Fs } fails { Stop } {
+    for n in p.uses {
+        let taken = p.own.contains(n)
+        for dir in p.packages {
+            let text = std.sys.Fs.read_text(p.path(std.path.join(dir, "package.blood"))) ?? ""
+            if text.contains("name: \"$n\"") { taken = true }
+        }
+        if taken {
+            fail Stop { message: "`$n` is both a Rust crate and a Blood package or namespace in this project. Give the crate another name:\n  tetanus add $n --rename rust_$n\nand write `tetanus.rust_$n` and `rust_$n...` in Blood" }
+        }
+    }
+}
+
+priv fn popular() -> Vec<str> {
+    std.text.split("aho_corasick,ammonia,anyhow,arrow,axum,base64,bincode,blake3,bytes,calamine,cfg_if,chrono,clap,crossbeam,csv,ctrlc,dashmap,diesel,digest,dirs,either,encoding_rs,env_logger,fancy_regex,fastrand,flate2,futures,getrandom,git2,glob,globset,half,handlebars,hashbrown,heck,hex,hmac,http,httparse,humantime,hyper,ignore,image,indexmap,indicatif,itertools,itoa,jiff,lazy_static,libc,libloading,log,lopdf,lru,md5,memchr,memmap2,mime,minijinja,nalgebra,ndarray,nom,notify,num,num_cpus,once_cell,opencv,parking_lot,pdf_extract,petgraph,polars,postgres,printpdf,proc_macro2,pulldown_cmark,qrcode,quick_xml,quote,rand,rayon,redis,regex,reqwest,resvg,ring,roxmltree,rusqlite,rust_decimal,rust_stemmers,rustls,ryu,scraper,semver,serde,serde_json,serde_yaml,sha1,sha2,similar,smallvec,strsim,strum,symphonia,syn,syntect,sysinfo,tantivy,tar,tempfile,tera,textwrap,thiserror,tiktoken_rs,time,tokenizers,tokio,toml,tracing,ulid,unicode_segmentation,ureq,url,usvg,uuid,walkdir,whatlang,xxhash_rust,zip,zstd,zxcvbn", ",")
+}
+
+// ---- making the bridge ----
+
+/// The crate root: the crates in use, and the user's files.
+priv fn root_source(files: Vec<str>, crates: Vec<str>) -> str {
+    let out = "// Generated by tetanus: the crates your Blood code uses, and the Rust files in this folder.\n#![allow(warnings)]\n"
+    for c in crates { if !files.contains(c) { out.push("pub use ::${raw(c)};\n") } }
+    for f in files { out.push("pub mod ${raw(f)};\n") }
+    out
+}
+
+/// Crate names that are Rust keywords do not exist, but file names can be.
+priv fn raw(n: str) -> str {
+    let words: Vec<str> = ["type", "match", "move", "ref", "box", "loop", "async", "await", "try", "gen", "use", "mod", "fn", "impl", "trait", "where", "yield", "macro", "static", "const", "enum", "struct"]
+    if words.contains(n) { "r#$n" } else { n.clone() }
+}
+
+/// Everything that decides what gets built.
+pub fn Project.stamp(p: Project) -> str needs { std.sys.Fs } fails { Stop } {
+    let manifest = std.sys.Fs.read_text(p.path("rust/Cargo.toml")) ?? ""
+    // Code outside this folder can change without a trace here.
+    if manifest.contains("path = \"/") || manifest.contains("path = \".") { return "" }
+    let all = "$VERSION\n${std.text.join(p.uses, ",")}\n${std.text.join(p.packages, ",")}\n$manifest\n"
+    all.push(std.sys.Fs.read_text(p.path("rust/Cargo.lock")) ?? "")
+    p.sources(mut all, "rust")
+    "v${std.hash.xxh64(all, 0)}"
+}
+
+priv fn Project.sources(p: Project, mut all: str, dir: str) needs { std.sys.Fs } {
+    for e in entries(p.path(dir)) {
+        let rel = "$dir/${e.name}"
+        if e.kind == std.sys.FileKind.Dir {
+            if rel != "rust/gen" && rel != "rust/target" && !e.name.starts_with(".") { p.sources(mut all, rel) }
+        } else if e.name.ends_with(".rs") {
+            all.push("\n// $rel\n")
+            all.push(std.sys.Fs.read_text(p.path(rel)) ?? "")
+        }
+    }
+}
+
+priv fn scan_of(meta: str) -> scanner.Api needs { tetanus.scanner } fails { Stop } {
+    try { scanner.scan(meta)? } catch { tetanus.Error { message } => fail Stop { message } }
+}
+
+/// What a crate would offer, without building it into the project.
+pub fn Project.preview(p: Project, name: str) -> Plan needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    p.start()?
+    let meta = p.metadata()?
+    let files = p.files()?
+    if !files.contains(name) && scanner.dep_name(meta, name) is .None {
+        fail Stop { message: "this project has no crate `$name`; run `tetanus add $name` first" }
+    }
+    let path = p.path("rust/lib.rs")
+    let old = read(path)?
+    let names: Vec<str> = [name.clone()]
+    write(path, root_source(files, names))?
+    let found = try scan_of(meta)
+    write(path, old)?
+    let .Ok(api) = found else { fail Stop { message: "cannot read the source of `$name`" } }
+    Plan { api, dropped: [], exposed: names }
+}
+
+/// Everything from the names in the Blood code to a Blood package that links.
+pub fn Project.make(p: Project) -> Plan needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    p.check_clash()?
+    p.start()?
+    let meta = p.metadata()?
+    if p.fetch(meta, p.uses)? { meta = p.metadata()? }
+    let files = p.files()?
+    write(p.path("rust/lib.rs"), root_source(files, p.uses))?
+    let exposed = p.uses.clone()
+    for f in files { if !exposed.contains(f) { exposed.push(f.clone()) } }
+    let plan = Plan { api: scan_of(meta)?, dropped: [], exposed: exposed.clone() }
+    let messages = p.compile(mut plan)?
+    let lib = if windows() { "tetanus_bridge.lib" } else { "libtetanus_bridge.a" }
+    let from = "${field_after(meta, "\"target_directory\":\"")}/release/$lib"
+    let to = p.path("rust/gen/blood/vendor/lib")
+    try {
+        std.sys.Fs.make_dir_all(to)?
+        // Under a new name first, in case another build is linking the old one.
+        let _ = std.sys.Fs.copy_file(from, "$to/new.tmp")?
+        std.sys.Fs.rename("$to/new.tmp", "$to/$lib")?
+    } catch { std.sys.IoError { .. } => fail Stop { message: "cannot copy $from to $to" } }
+    write(p.path("rust/gen/blood/package.blood"), package_source(scanner.native_libs(messages)))?
+    write(p.path("rust/gen/blood/tetanus.blood"), blood_source(plan))?
+    p.wire()?
+    let n: u64 = 0
+    for i in 0..plan.api.funcs.len() { if plan.has("f$i") { n += 1 } }
+    note("ready: ${std.text.join(exposed, ", ")} ($n functions)")
+    write(p.path("rust/gen/stamp"), p.stamp()?)?
+    plan
+}
+
+priv fn bridge_manifest(plan: Plan) -> str {
+    let out = "# Generated by tetanus.\n[package]\nname = \"tetanus-bridge\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\nname = \"tetanus_bridge\"\ncrate-type = [\"staticlib\"]\n\n[dependencies]\nglue = { path = \"../..\" }\n"
+    for f in plan.api.funcs {
+        if f.is_async {
+            out.push("tokio = { version = \"1\", features = [\"rt-multi-thread\"] }\n")
+            return out
+        }
+    }
+    out
+}
+
+/// Compiles the bridge, leaving out what rustc refuses, and returns cargo's messages.
+priv fn Project.compile(p: Project, mut plan: Plan) -> str needs { std.sys.Host, tetanus.scanner } fails { Stop } {
+    write(p.path("rust/gen/bridge/Cargo.toml"), bridge_manifest(plan))?
+    let source = rust_source(plan)
+    // What was refused last time for this very source need not be tried again.
+    let print = "v${std.hash.xxh64("$source${std.sys.Fs.read_text(p.path("rust/Cargo.lock")) ?? ""}", 0)}"
+    let known = (std.sys.Fs.read_text(p.path("rust/gen/refused.txt")) ?? "").lines()
+    if known.len() > 0 && known[0] == print {
+        for l in known[1..] { plan.drop_part(l, "rustc refused it") }
+    }
+    note("building Rust (the first time takes a while)")
+    let args: Vec<str> = ["rustc", "-p", "tetanus-bridge", "--lib", "--release", "--message-format=json", "--quiet", "--", "--print", "native-static-libs"]
+    for _round in 0..16 {
+        source = rust_source(plan)
+        write(p.path("rust/gen/bridge/src/lib.rs"), source)?
+        let out = exec("cargo", args, p.path("rust"), false)?
+        if ok(out) {
+            let text = "$print\n"
+            for d in plan.dropped { text.push("$d\n") }
+            write(p.path("rust/gen/refused.txt"), text)?
+            return out.stdout.clone()
+        }
+        let outside = ""
+        let before_round = plan.dropped.len()
+        for f in scanner.failures(out.stdout, source) {
+            if f.r#region == "" || f.r#region == "end" { outside.push("${f.message}\n") }
+            else { plan.drop_part(f.r#region, "rustc: ${f.message}") }
+        }
+        if outside != "" { fail Stop { message: "the Rust code does not compile\n$outside" } }
+        if plan.dropped.len() == before_round { fail Stop { message: "cargo failed\n${out.stderr}" } }
+    }
+    fail Stop { message: "the bridge did not settle after 16 builds; please report this with your rust/ folder" }
+}
+
+/// Leaves a part out of the bridge, and tells the user if it was a function.
+priv fn Plan.drop_part(mut plan: Plan, part: str, reason: str) {
+    if plan.dropped.contains(part) { return }
+    plan.dropped.push(part.clone())
+    if !part.starts_with("f") { return }
+    let i = std.text.parse_u64(part[1..].clone()) ?? plan.api.funcs.len()
+    if i >= plan.api.funcs.len() { return }
+    let item = full_name(plan.api.funcs[i])
+    plan.api.skipped.push(scanner.Skip { item, reason: reason.clone() })
+}
+
+/// The JSON string that follows `key`, with its escapes undone.
+priv fn field_after(text: str, key: str) -> str {
+    let i = std.text.rfind(text, key) ?? text.len()
+    if i >= text.len() { return "target" }
+    let start = i + key.len()
+    let end = std.text.find_from(text, "\"", start) ?? text.len()
+    std.text.replace(text[start..end].clone(), "\\\\", "/")
+}
+
+/// Connects the generated Blood package to those that use it.
+priv fn Project.wire(p: Project) needs { std.sys.Host } fails { Stop } {
+    let ws = p.path("workspace.blood")
+    if !exists(ws) { write(ws, "Workspace { members: [\".\", \"rust/gen/blood\"] }\n")? }
+    else {
+        let text = read(ws)?
+        if !text.contains("rust/gen/blood") {
+            let i = std.text.find(text, "members:") ?? text.len()
+            let j = std.text.find_from(text, "[", i) ?? text.len()
+            if j >= text.len() { fail Stop { message: "add \"rust/gen/blood\" to `members` in workspace.blood" } }
+            write(ws, "${text[..j + 1]}\"rust/gen/blood\", ${text[j + 1..]}")?
+        }
+    }
+    for dir in p.packages {
+        let at = p.path(dir)
+        let text = std.sys.Fs.read_text(std.path.join(at, "package.blood")) ?? ""
+        if text.contains("rust/gen/blood") { continue }
+        let rel = std.path.relative(at, p.path("rust/gen/blood"))
+        let link = if rel.starts_with(".") { rel } else { "./$rel" }
+        let out = exec("blood", ["pkg", "add", link, "--name", "tetanus", "--allow-ffi"], at, false)?
+        if !ok(out) { fail Stop { message: "cannot add the `tetanus` package to $dir/package.blood\n${out.stdout}${out.stderr}" } }
+    }
+}
+
+/// The versions that `helpers/` is tested with.
+priv fn tested_version(n: str) -> str {
+    let all: Vec<str> = ["base64@0.23", "rand@0.10", "reqwest@0.13", "rusqlite@0.44", "serde_json@1", "sha2@0.11"]
+    for a in all { if before(a, "@") == n { return a.clone() } }
+    n.clone()
+}

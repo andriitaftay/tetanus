@@ -1,0 +1,66 @@
+namespace helpers
+
+test "sha2" {
+    provide { tetanus.sha2 } {
+        assert sha2.sha256_hex(std.bytes.of_str("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        let h = sha2.Sha256.new()
+        h.update(b"a")
+        h.update(b"bc")
+        assert sha2.Sha256.finish(move h) == sha2.sha256(b"abc")
+    }
+}
+
+test "base64" {
+    provide { tetanus.base64 } {
+        assert base64.encode(b"hi?>") == "aGk/Pg=="
+        assert base64.encode_url(b"hi?>") == "aGk_Pg"
+        assert base64.decode("aGk/Pg==")?.len() == 4
+        assert (try base64.decode("!")) is .Err(_)
+    }
+}
+
+test "rand" {
+    provide { tetanus.rand } {
+        for _i in 0..100 {
+            let n = rand.range(-2, 2)?
+            assert n >= -2 && n <= 2
+            let f = rand.float()
+            assert f >= 0.0 && f < 1.0
+        }
+        assert rand.bytes(16) != rand.bytes(16)
+        let order = rand.order(5)
+        order.sort()
+        assert order[0] == 0 && order[4] == 4
+    }
+}
+
+test "serde_json" {
+    provide { tetanus.serde_json } {
+        let j = serde_json.Json.parse("{\"users\": [{\"name\": \"Sam\", \"age\": 41}]}")?
+        defer j.free()
+        assert j.str_at("/users/0/name") == .Some("Sam")
+        assert j.int_at("/users/0/age") == .Some(41)
+        assert j.str_at("/nope") == .None
+        j.set_str("by", "\"me\"")?
+        j.set("list", "[1, 2]")?
+        assert j.len_at("/list") == .Some(2)
+        let e = try { serde_json.Json.parse("{")?.free(); "" } catch { tetanus.Error { message } => message }
+        assert e.contains("EOF")
+    }
+}
+
+test "rusqlite" {
+    provide { tetanus.rusqlite } {
+        let db = rusqlite.Db.open(":memory:")?
+        defer db.free()
+        db.run("create table t (id integer primary key, name text)")?
+        let row: Vec<Option<str>> = [.Some("O'Neil 🩸")]
+        assert db.execute("insert into t (name) values (?1)", row)? == 1
+        let none: Vec<Option<str>> = [.None]
+        let _ = db.execute("insert into t (name) values (?1)", none)?
+        assert db.last_id() == 2
+        let rows = db.query("select id, name from t order by id", [])?
+        assert rows.len() == 2 && rows[0][1] == .Some("O'Neil 🩸") && rows[1][1] == .None
+        assert (try db.run("nonsense")) is .Err(_)
+    }
+}

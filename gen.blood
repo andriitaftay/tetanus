@@ -1,0 +1,556 @@
+namespace tetanus_cli
+
+/// What the generators need to know.
+pub struct Plan {
+    api: scanner.Api
+    /// Regions rustc refused, as `f<index>`, `type:<Name>` or `sync:<Name>`.
+    dropped: Vec<str>
+    /// Crates and files the Blood code asks for, which get a service even if nothing in them works.
+    exposed: Vec<str>
+}
+
+pub fn Plan.has(p: Plan, part: str) -> bool { !p.dropped.contains(part) }
+
+pub fn Plan.ty(p: Plan, i: u32) -> view scanner.Ty { p.api.types[i.to_u64()] }
+
+priv fn is_named(kind: str) -> bool { kind == "record" || kind == "enum" }
+
+priv fn is_boxed(kind: str) -> bool { kind == "handle" || kind == "iter" }
+
+/// Whether a type is, or contains, something that only travels from Rust to Blood.
+priv fn Plan.one_way(p: Plan, i: u32) -> bool {
+    let t = p.ty(i)
+    if is_boxed(t.kind) || t.kind == "snapshot" { return true }
+    for a in t.args {
+        if p.one_way(a) { return true }
+    }
+    false
+}
+
+/// Whether a type is, or contains, a handle, which Blood tracks more strictly.
+priv fn Plan.linear(p: Plan, i: u32) -> bool {
+    let t = p.ty(i)
+    if is_boxed(t.kind) { return true }
+    for a in t.args {
+        if p.linear(a) { return true }
+    }
+    false
+}
+
+priv fn scalar(kind: str) -> bool {
+    kind == "int" || kind == "bool" || kind == "f32" || kind == "f64"
+}
+
+/// The crate or file something belongs to: `regex` for `regex.bytes`. It names the service too.
+pub fn top(ns: str) -> str {
+    let i = std.text.find(ns, ".") ?? ns.len()
+    ns[..i].clone()
+}
+
+/// A function whose values all fit in registers skips the byte buffers.
+priv fn Plan.direct(p: Plan, f: scanner.Func) -> bool {
+    if f.r#fails != "" { return false }
+    let ret = p.ty(f.ret).kind.clone()
+    if !(scalar(ret) || ret == "unit" || is_boxed(ret)) { return false }
+    for x in f.params {
+        let k = p.ty(x.ty).kind.clone()
+        if x.mode == "inout" || !(scalar(k) || is_boxed(k)) { return false }
+    }
+    true
+}
+
+priv fn fill(template: str, value: str) -> str { std.text.replace(template, "{}", value) }
+
+// ---- Rust ----
+
+pub fn rust_source(p: Plan) -> str {
+    let out = runtime()
+    let is_async = false
+    for f in p.api.funcs { if f.is_async { is_async = true } }
+    if is_async { out.push(async_runtime()) }
+    out.push("\n#[no_mangle] pub unsafe extern \"C\" fn tt_take(at: u64, out: *mut u8, n: usize) {\n")
+    out.push("    let b = Box::from_raw(std::ptr::slice_from_raw_parts_mut(at as usize as *mut u8, n));\n")
+    out.push("    if n > 0 { std::ptr::copy_nonoverlapping(b.as_ptr(), out, n) }\n}\n")
+    for i in 0..p.api.types.len() {
+        let t = p.api.types[i]
+        if is_named(t.kind) && p.has("type:${t.blood}") { rust_type(mut out, t) }
+        if t.kind == "snapshot" && p.has("type:${t.blood}") {
+            out.push("\n//@ type:${t.blood}\nimpl Enc for ${t.rust} { fn enc(self, w: &mut Vec<u8>) {\n")
+            for f in t.fields { out.push("    self.${f.rust}.enc(w);\n") }
+            out.push("} }\n")
+        }
+        if is_boxed(t.kind) {
+            if p.has("type:${t.blood}") {
+                out.push("\n//@ type:${t.blood}\n")
+                out.push("impl Enc for ${t.rust} { fn enc(self, w: &mut Vec<u8>) { boxed(self).enc(w) } }\n")
+            }
+            out.push("//@ end\n#[no_mangle] pub unsafe extern \"C\" fn tt_free_$i(at: u64) { drop(Box::from_raw(at as usize as *mut ${t.rust})) }\n")
+            if t.kind == "handle" && p.has("sync:${t.blood}") {
+                out.push("//@ sync:${t.blood}\nconst _: fn() = || { fn ok<T: Send + Sync>() {} ok::<${t.rust}>() };\n")
+            }
+        }
+    }
+    for i in 0..p.api.funcs.len() {
+        if p.has("f$i") {
+            out.push("\n//@ f$i\n")
+            rust_func(mut out, p, p.api.funcs[i], i)
+        }
+    }
+    out.push("\n//@ end\n")
+    out
+}
+
+priv fn rust_type(mut out: str, t: scanner.Ty) {
+    out.push("\n//@ type:${t.blood}\nimpl Dec for ${t.rust} { fn dec(r: &mut &[u8]) -> Self {\n")
+    if t.kind == "record" {
+        out.push("    ")
+        rust_build(mut out, t.rust, t.fields)
+        out.push("\n} }\n")
+        out.push("impl Enc for ${t.rust} { fn enc(self, w: &mut Vec<u8>) {\n    let ")
+        rust_pattern(mut out, t.rust, t.fields)
+        out.push(" = self;\n")
+        for i in 0..t.fields.len() { out.push("    v$i.enc(w);\n") }
+        out.push("} }\n")
+        return
+    }
+    out.push("    match u32::dec(r) {\n")
+    for i in 0..t.variants.len() {
+        out.push("        $i => ")
+        rust_build(mut out, "${t.rust}::${rust_ident(t.variants[i].name)}", t.variants[i].fields)
+        out.push(",\n")
+    }
+    out.push("        n => panic!(\"unknown variant {n}\"),\n    }\n} }\n")
+    out.push("impl Enc for ${t.rust} { fn enc(self, w: &mut Vec<u8>) { match self {\n")
+    for i in 0..t.variants.len() {
+        out.push("    ")
+        rust_pattern(mut out, "${t.rust}::${rust_ident(t.variants[i].name)}", t.variants[i].fields)
+        out.push(" => { ${i}u32.enc(w);")
+        for j in 0..t.variants[i].fields.len() { out.push(" v$j.enc(w);") }
+        out.push(" }\n")
+    }
+    out.push("} } }\n")
+}
+
+priv fn rust_ident(name: str) -> str { if name == "Self" { "r#Self" } else { name.clone() } }
+
+/// `Path { a: Dec::dec(r) }`, which Rust also accepts for tuple structs (`0:`) and unit variants.
+priv fn rust_build(mut out: str, path: str, fields: Vec<scanner.Field>) {
+    out.push("$path {")
+    for f in fields { out.push(" ${f.rust}: Dec::dec(r),") }
+    out.push(" }")
+}
+
+priv fn rust_pattern(mut out: str, path: str, fields: Vec<scanner.Field>) {
+    out.push("$path {")
+    for i in 0..fields.len() { out.push(" ${fields[i].rust}: v$i,") }
+    out.push(" }")
+}
+
+priv fn rust_scalar(kind: str, blood: str) -> str {
+    if is_boxed(kind) { "u64" } else { blood.clone() }
+}
+
+priv fn rust_func(mut out: str, p: Plan, f: scanner.Func, index: u64) {
+    let direct = p.direct(f)
+    let ret = p.ty(f.ret)
+    out.push("#[no_mangle] pub unsafe extern \"C\" fn tt_f$index(")
+    if direct {
+        for i in 0..f.params.len() {
+            let t = p.ty(f.params[i].ty)
+            out.push("b$i: ${rust_scalar(t.kind, t.blood)}, ")
+        }
+        out.push(")")
+        if ret.kind != "unit" { out.push(" -> ${rust_scalar(ret.kind, ret.blood)}") }
+        out.push(" {\n")
+    } else {
+        out.push("p: *const u8, n: usize, at: *mut u64, len: *mut u64) {\n    let r = &mut input(p, n);\n")
+    }
+    let args = ""
+    for i in 0..f.params.len() {
+        let x = f.params[i]
+        let t = p.ty(x.ty)
+        let value = "a$i"
+        if is_boxed(t.kind) {
+            let from = if direct { "b$i" } else { "u64::dec(r)" }
+            out.push("    let a$i = $from as usize as *mut ${t.rust};\n")
+            value = if x.mode == "move" { "*Box::from_raw(a$i)" } else if x.mode == "mut" { "&mut *a$i" } else { "&*a$i" }
+        } else if direct {
+            out.push("    let mut a$i = b$i as ${t.rust};\n")
+        } else {
+            out.push("    let mut a$i: ${t.rust} = Dec::dec(r);\n")
+        }
+        if i > 0 { args.push(", ") }
+        args.push(fill(x.pass, value))
+    }
+    let call = if f.is_const { f.call.clone() } else { "${f.call}($args)" }
+    if f.is_async { call = "block($call)" }
+    out.push("    let out = ${fill(f.wrap, call)};\n")
+    if direct {
+        if is_boxed(ret.kind) { out.push("    boxed::<${ret.rust}>(out)\n") }
+        else if ret.kind != "unit" { out.push("    out as ${ret.blood}\n") }
+        out.push("}\n")
+        return
+    }
+    out.push("    let mut w = Vec::new();\n")
+    if f.r#fails == "" { out.push("    out.enc(&mut w);\n") }
+    else {
+        let err = if f.r#fails == "typed" { "e.enc(&mut w)" } else { "tt_text!(e).enc(&mut w)" }
+        out.push("    match out { Ok(x) => { w.push(0); x.enc(&mut w) } Err(e) => { w.push(1); $err } }\n")
+    }
+    for i in 0..f.params.len() {
+        if f.params[i].mode == "inout" { out.push("    a$i.enc(&mut w);\n") }
+    }
+    out.push("    output(w, at, len)\n}\n")
+}
+
+// ---- Blood ----
+
+priv fn doc(mut out: str, text: str, indent: str) {
+    if text == "" { return }
+    for l in text.lines() { out.push("$indent/// ${std.text.trim_end(l)}\n") }
+}
+
+pub fn blood_source(p: Plan) -> str {
+    let out = "// Generated by tetanus from Rust. It is rewritten when the Rust side changes; edits are lost.\nnamespace tetanus\n\n"
+    out.push("/// Why a Rust call failed, in its own words.\n@derive(Eq, Show) pub struct Error { message: str }\n")
+    let spaces = Vec.new<str>()
+    for t in p.api.types { if t.kind != "unused" && t.ns != "" && !spaces.contains(t.ns) { spaces.push(t.ns.clone()) } }
+    for f in p.api.funcs { if !spaces.contains(f.ns) { spaces.push(f.ns.clone()) } }
+    let tops = p.exposed.clone()
+    for ns in spaces { if !tops.contains(top(ns)) { tops.push(top(ns)) } }
+    for t in tops {
+        out.push("\n/// Lets a program call the Rust code of `$t`: `provide { tetanus.$t } { .. }`.\n")
+        out.push("pub shareable extern service $t {\n    fn tt_take(at: u64, mut out: [u8]) -> () = \"tt_take\"\n")
+        for i in 0..p.api.types.len() {
+            let x = p.api.types[i]
+            if is_boxed(x.kind) && top(x.ns) == t { out.push("    fn tt_free_$i(at: u64) -> () = \"tt_free_$i\"\n") }
+        }
+        for i in 0..p.api.funcs.len() {
+            if p.has("f$i") && top(p.api.funcs[i].ns) == t { blood_import(mut out, p, p.api.funcs[i], i) }
+        }
+        out.push("}\n")
+    }
+    for ns in spaces {
+        out.push("\nnamespace $ns\n")
+        for i in 0..p.api.types.len() {
+            if p.api.types[i].ns == ns { blood_type(mut out, p, i) }
+        }
+        for i in 0..p.api.funcs.len() {
+            if p.has("f$i") && p.api.funcs[i].ns == ns { blood_func(mut out, p, p.api.funcs[i], i) }
+        }
+    }
+    out.push("\n// How values are packed for Rust. Not for direct use.\nnamespace tetanus.tt_codec\n\n")
+    for i in 0..p.api.types.len() { codec(mut out, p, i.to_u32()) }
+    out
+}
+
+priv fn blood_import(mut out: str, p: Plan, f: scanner.Func, index: u64) {
+    out.push("    fn tt_f$index(")
+    if p.direct(f) {
+        for i in 0..f.params.len() {
+            let t = p.ty(f.params[i].ty)
+            if i > 0 { out.push(", ") }
+            out.push("a$i: ${rust_scalar(t.kind, t.blood)}")
+        }
+        let ret = p.ty(f.ret)
+        let r = if ret.kind == "unit" { "()" } else { rust_scalar(ret.kind, ret.blood) }
+        out.push(") -> $r")
+    } else {
+        out.push("args: [u8], mut at: u64, mut len: u64) -> ()")
+    }
+    out.push(" = \"tt_f$index\"\n")
+}
+
+priv fn blood_type(mut out: str, p: Plan, i: u64) {
+    let t = p.api.types[i]
+    if is_boxed(t.kind) {
+        out.push("\n")
+        doc(mut out, t.docs, "")
+        let pin = if t.kind == "iter" || !p.has("sync:${t.blood}") { ", priv pin: std.Pinned" } else { "" }
+        out.push("pub linear struct ${t.name} { priv raw: u64$pin }\n\n")
+        out.push("/// Releases it. Write `defer x.free()` right after you get one.\n")
+        let rest = if pin == "" { "" } else { ", .." }
+        let make = if pin == "" { "" } else { ", pin: std.Pinned {}" }
+        let n = t.name.clone()
+        out.push("pub fn $n.free(move this: $n) needs { tetanus.${top(t.ns)} } {\n    let $n { raw$rest } = move this\n    tetanus.${top(t.ns)}.tt_free_$i(raw)\n}\n")
+        out.push("pub fn $n.tt_wrap(raw: u64) -> $n { $n { raw$make } }\n")
+        out.push("pub fn $n.tt_raw(this: $n) -> u64 { this.raw }\n")
+        out.push("pub fn $n.tt_unwrap(move this: $n) -> u64 {\n    let $n { raw$rest } = move this\n    raw\n}\n")
+    }
+    if t.kind == "record" || t.kind == "snapshot" {
+        out.push("\n")
+        doc(mut out, t.docs, "")
+        out.push("@derive(Eq, Show) pub struct ${t.name} {\n")
+        for f in t.fields { out.push("    ${f.name}: ${p.ty(f.ty).blood}\n") }
+        out.push("}\n")
+    }
+    if t.kind == "enum" {
+        out.push("\n")
+        doc(mut out, t.docs, "")
+        out.push("@derive(Eq, Show) pub enum ${t.name} {\n")
+        for v in t.variants {
+            out.push("    ${v.name}")
+            if v.fields.len() > 0 {
+                out.push(" { ")
+                for j in 0..v.fields.len() {
+                    if j > 0 { out.push(", ") }
+                    out.push("${v.fields[j].name}: ${p.ty(v.fields[j].ty).blood}")
+                }
+                out.push(" }")
+            }
+            out.push(",\n")
+        }
+        out.push("}\n")
+    }
+}
+
+priv fn Plan.param_type(p: Plan, x: scanner.Param) -> str {
+    let t = p.ty(x.ty)
+    if x.mode == "read" && t.kind == "bytes" { return "[u8]" }
+    if x.mode == "read" && t.kind == "list" { return "[${p.ty(t.args[0]).blood}]" }
+    t.blood.clone()
+}
+
+/// `name(params) -> ret needs {..} fails {..}`, as Blood declares it.
+pub fn signature(p: Plan, f: scanner.Func) -> str {
+    let out = if f.owner == "" { "" } else { "${f.owner}." }
+    out.push("${f.name}(")
+    for i in 0..f.params.len() {
+        let x = f.params[i]
+        if i > 0 { out.push(", ") }
+        if x.mode == "mut" || x.mode == "inout" { out.push("mut ") }
+        if x.mode == "move" { out.push("move ") }
+        out.push("${x.name}: ${p.param_type(x)}")
+    }
+    out.push(")")
+    if f.ret != 0 { out.push(" -> ${p.ty(f.ret).blood}") }
+    out.push(" needs { tetanus.${top(f.ns)} }")
+    if f.r#fails == "text" { out.push(" fails { tetanus.Error }") }
+    if f.r#fails == "typed" { out.push(" fails { ${p.ty(f.err).blood} }") }
+    out
+}
+
+priv fn blood_func(mut out: str, p: Plan, f: scanner.Func, index: u64) {
+    out.push("\n")
+    doc(mut out, f.docs, "")
+    out.push("pub fn ${signature(p, f)} {\n")
+    let direct = p.direct(f)
+    let codec = "tetanus.tt_codec"
+    let service = "tetanus.${top(f.ns)}"
+    let args = ""
+    if !direct { out.push("    let tt_w = std.bytes.Writer.new()\n") }
+    for i in 0..f.params.len() {
+        let x = f.params[i]
+        let t = p.ty(x.ty)
+        let value = x.name.clone()
+        if is_boxed(t.kind) {
+            value = if x.mode == "move" { "${t.blood}.tt_unwrap(move ${x.name})" } else { "${t.blood}.tt_raw(${x.name})" }
+        }
+        if direct {
+            if i > 0 { args.push(", ") }
+            args.push(value)
+        } else if is_boxed(t.kind) {
+            out.push("    tt_w.push_u64_le($value)\n")
+        } else {
+            out.push("    $codec.enc${x.ty}(mut tt_w, $value)\n")
+        }
+    }
+    let ret = p.ty(f.ret)
+    if direct {
+        if is_boxed(ret.kind) { out.push("    ${ret.blood}.tt_wrap($service.tt_f$index($args))\n}\n") }
+        else { out.push("    $service.tt_f$index($args)\n}\n") }
+        return
+    }
+    out.push("    let tt_at: u64 = 0\n    let tt_len: u64 = 0\n")
+    out.push("    $service.tt_f$index(tt_w.view_of(), mut tt_at, mut tt_len)\n")
+    out.push("    let tt_b = std.Vec.filled<u8>(tt_len, 0)\n    $service.tt_take(tt_at, mut tt_b)\n")
+    out.push("    let tt_r = std.bytes.Reader.new(tt_b)\n")
+    let after = ""
+    for x in f.params {
+        if x.mode == "inout" { after.push("${x.name} = $codec.dec${x.ty}(mut tt_r)\n") }
+    }
+    if f.r#fails != "" {
+        out.push("    if $codec.byte(mut tt_r) != 0 {\n")
+        if f.r#fails == "typed" { out.push("        let tt_e = $codec.dec${f.err}(mut tt_r)\n") }
+        else { out.push("        let tt_e = tetanus.Error { message: $codec.text(mut tt_r) }\n") }
+        for l in after.lines() { out.push("        $l\n") }
+        out.push("        fail tt_e\n    }\n")
+    }
+    if ret.kind != "unit" { out.push("    let tt_x = $codec.dec${f.ret}(mut tt_r)\n") }
+    for l in after.lines() { out.push("    $l\n") }
+    if ret.kind != "unit" { out.push("    tt_x\n") }
+    out.push("}\n")
+}
+
+/// The unsigned type that carries an integer, since `Writer` only writes those.
+priv fn unsigned(blood: str) -> str { std.text.replace(blood, "i", "u") }
+
+priv fn codec(mut out: str, p: Plan, i: u32) {
+    let t = p.ty(i)
+    if t.kind == "unused" { return }
+    let enc = ""
+    let dec = ""
+    let k = t.kind.clone()
+    if k == "unit" { dec = "    ()\n" }
+    else if k == "int" {
+        let u = unsigned(t.blood)
+        let le = if u == "u8" { "" } else { "_le" }
+        let as_u = if u == t.blood { "x" } else { "x.to_$u()" }
+        enc = "    w.push_$u$le($as_u)\n"
+        dec = "    let x = r.${t.blood}$le()\n    assert x is .Some(_)\n    x ?? 0\n"
+    }
+    else if k == "char" {
+        enc = "    w.push_u32_le(x)\n"
+        dec = "    let x = r.u32_le()\n    assert x is .Some(_)\n    x ?? 0\n"
+    }
+    else if k == "bool" {
+        enc = "    w.push_u8(if x { 1 } else { 0 })\n"
+        dec = "    byte(mut r) != 0\n"
+    }
+    else if k == "f32" || k == "f64" {
+        let u = if k == "f32" { "u32" } else { "u64" }
+        enc = "    w.push_${u}_le(x.to_bits())\n"
+        dec = "    let x = r.${u}_le()\n    assert x is .Some(_)\n    std.$k.from_bits(x ?? 0)\n"
+    }
+    else if k == "str" {
+        enc = "    w.push_u64_le(x.len())\n    w.push_bytes(x)\n"
+        dec = "    text(mut r)\n"
+    }
+    else if k == "bytes" {
+        enc = "    w.push_u64_le(x.len())\n    w.push_bytes(x)\n"
+        dec = "    let n = count(mut r)\n    let x = r.take(n)\n    assert x is .Some(_)\n    (x ?? []).to_vec()\n"
+    }
+    else if k == "duration" {
+        enc = "    w.push_u64_le(x.ns.to_u64())\n"
+        dec = "    let x = r.i64_le()\n    assert x is .Some(_)\n    std.time.Duration { ns: x ?? 0 }\n"
+    }
+    else if k == "list" {
+        let a = t.args[0]
+        enc = "    w.push_u64_le(x.len())\n    for e in x { enc$a(mut w, e) }\n"
+        let tail = if p.linear(a) { "_linear" } else { "" }
+        dec = "    let n = count(mut r)\n    let out = std.Vec.new$tail<${p.ty(a).blood}>()\n    for _i in 0..n { out.push$tail(dec$a(mut r)) }\n    out\n"
+    }
+    else if k == "option" {
+        let a = t.args[0]
+        enc = "    match x {\n        .None => { w.push_u8(0) }\n        .Some(e) => {\n            w.push_u8(1)\n            enc$a(mut w, e)\n        }\n    }\n"
+        dec = "    if byte(mut r) != 0 { .Some(dec$a(mut r)) } else { .None }\n"
+    }
+    else if k == "box" {
+        let a = t.args[0]
+        enc = "    enc$a(mut w, x.view())\n"
+        dec = "    std.Box.new(dec$a(mut r))\n"
+    }
+    else if k == "tuple" {
+        let names = ""
+        for j in 0..t.args.len() {
+            enc.push("    enc${t.args[j]}(mut w, x.$j)\n")
+            dec.push("    let e$j = dec${t.args[j]}(mut r)\n")
+            if j > 0 { names.push(", ") }
+            names.push("e$j")
+        }
+        dec.push("    ($names)\n")
+    }
+    else if k == "map" {
+        let a = t.args[0]
+        let b = t.args[1]
+        enc = "    w.push_u64_le(x.len())\n    let ks = x.keys_view()\n    let vs = x.values_view()\n    for i in 0..x.len() {\n        enc$a(mut w, ks[i])\n        enc$b(mut w, vs[i])\n    }\n"
+        dec = "    let n = count(mut r)\n    let out = std.Map.new<${p.ty(a).blood}, ${p.ty(b).blood}>()\n    for _i in 0..n {\n        let k = dec$a(mut r)\n        let v = dec$b(mut r)\n        let _ = out.put(move k, move v)\n    }\n    out\n"
+    }
+    else if k == "record" || k == "snapshot" {
+        let names = ""
+        for j in 0..t.fields.len() {
+            let f = t.fields[j]
+            enc.push("    enc${f.ty}(mut w, x.${f.name})\n")
+            dec.push("    let e$j = dec${f.ty}(mut r)\n")
+            if j > 0 { names.push(", ") }
+            names.push("${f.name}: e$j")
+        }
+        dec.push("    ${t.blood} { $names }\n")
+    }
+    else if k == "enum" {
+        enc = "    match x {\n"
+        dec = "    let n = r.u32_le() ?? 0\n    assert n < ${t.variants.len()}\n"
+        for v in 0..t.variants.len() { enum_codec(mut enc, mut dec, t, v) }
+        enc.push("    }\n")
+    }
+    else if is_boxed(k) {
+        dec = "    let x = count(mut r)\n    ${t.blood}.tt_wrap(x)\n"
+    }
+    if !p.one_way(i) {
+        let ty = if k == "list" { "[${p.ty(t.args[0]).blood}]" } else if k == "bytes" { "[u8]" } else { t.blood.clone() }
+        let unused = if enc == "" { "_" } else { "" }
+        out.push("pub fn enc$i(mut ${unused}w: std.bytes.Writer, ${unused}x: $ty) {\n$enc}\n")
+    }
+    let blank = if k == "unit" || (k == "record" && t.fields.len() == 0) { "_" } else { "" }
+    out.push("pub fn dec$i(mut ${blank}r: std.bytes.Reader) -> ${t.blood} {\n$dec}\n")
+    if i == 0 { out.push(helpers()) }
+}
+
+priv fn enum_codec(mut enc: str, mut dec: str, t: scanner.Ty, at: u64) {
+    let v = t.variants[at]
+    let names = ""
+    let binds = ""
+    let pushes = "            w.push_u32_le($at)\n"
+    let reads = ""
+    for j in 0..v.fields.len() {
+        let f = v.fields[j]
+        if j > 0 {
+            names.push(", ")
+            binds.push(", ")
+        }
+        binds.push("${f.name}: e$j")
+        names.push("${f.name}: e$j")
+        pushes.push("            enc${f.ty}(mut w, e$j)\n")
+        reads.push("        let e$j = dec${f.ty}(mut r)\n")
+    }
+    let empty = v.fields.len() == 0
+    let pat = if empty { ".${v.name}" } else { ".${v.name} { $binds }" }
+    enc.push("        $pat => {\n$pushes        }\n")
+    let make = if empty { "${t.blood}.${v.name}" } else { "${t.blood}.${v.name} { $names }" }
+    if at + 1 < t.variants.len() { dec.push("    if n == $at {\n$reads        return $make\n    }\n") }
+    else { dec.push("$reads        $make\n") }
+}
+
+priv fn helpers() -> str {
+    r#"pub fn byte(mut r: std.bytes.Reader) -> u8 {
+    let x = r.u8()
+    assert x is .Some(_)
+    x ?? 0
+}
+pub fn count(mut r: std.bytes.Reader) -> u64 {
+    let x = r.u64_le()
+    assert x is .Some(_)
+    x ?? 0
+}
+pub fn text(mut r: std.bytes.Reader) -> str {
+    let n = count(mut r)
+    let x = r.take(n)
+    assert x is .Some(_)
+    std.text.from_utf8_slice(x ?? []) ?? ""
+}
+"#
+}
+
+/// The manifest of the generated Blood package.
+pub fn package_source(libs: Vec<str>) -> str {
+    let plain = ""
+    let frameworks = ""
+    let dirs = ""
+    for l in libs {
+        if l.starts_with("-framework ") { frameworks.push(", \"${l[11..]}\"") }
+        else if l.starts_with("-l") { plain.push(", \"${l[2..]}\"") }
+        else if l.starts_with("-L") { dirs.push(", \"${l[2..]}\"") }
+        else if l.ends_with(".lib") { plain.push(", \"${l[..l.len() - 4]}\"") }
+    }
+    let host = std.os.target_os()
+    let out = "// Generated by tetanus. It is rewritten when the Rust side changes.\nPackage {\n    name: \"tetanus\"\n    version: \"0.1.0\"\n    ffi: Ffi {\n        symbols: [\"tt_*\"]\n"
+    let mine = "libs: [\"tetanus_bridge\"$plain], lib_dirs: [\"vendor/lib\"$dirs]"
+    if frameworks != "" { mine.push(", frameworks: [${frameworks[2..]}]") }
+    // This machine's flags come from rustc. The others are what the Rust standard library needs.
+    let other = "lib_dirs: [\"vendor/lib\"]"
+    let linux = if host == 0 { mine.clone() } else { "libs: [\"tetanus_bridge\", \"gcc_s\", \"util\", \"rt\", \"pthread\", \"m\", \"dl\", \"c\"], $other" }
+    let macos = if host == 1 { mine.clone() } else { "libs: [\"tetanus_bridge\", \"System\", \"c\", \"m\"], $other" }
+    let windows = if host == 2 { mine.clone() } else { "libs: [\"tetanus_bridge\", \"kernel32\", \"ntdll\", \"userenv\", \"ws2_32\", \"dbghelp\"], $other" }
+    out.push("        linux: Link { $linux }\n        macos: Link { $macos }\n        windows: Link { $windows }\n    }\n}\n")
+    out
+}

@@ -1,0 +1,17 @@
+.blood/
+/tetanus
+/rust/target/
+/rust/gen/blood/vendor/
+/rust/gen/stamp
+/rust/gen/refused.txt
+# Left over from an early layout
+/rust/bridge/
+/rust/blood/
+# Test projects are generated on every machine
+/tests/*/rust/
+/tests/*/.gitignore
+/tests/*/workspace.blood
+/tests/*/package.lock
+/examples/*/rust/gen/
+/examples/*/rust/lib.rs
+/examples/*/rust/target/

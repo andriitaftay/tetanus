@@ -1,0 +1,104 @@
+namespace tetanus_cli
+
+pub fn help_text() -> str {
+    r#"tetanus: use Rust crates from Blood
+
+  tetanus new my_app            start a Blood project that can call Rust
+  tetanus init                  add Rust to the Blood package in this folder
+  tetanus add ammonia           add a crate and expose what Blood can call
+  tetanus use regex::Regex      expose one more item from a crate you have
+  tetanus remove ammonia        take a crate out
+  tetanus build                 rebuild after editing rust/src/lib.rs
+  tetanus run | test | check    build, then `blood run`, `blood test`, `blood check`
+  tetanus list                  every function in Blood syntax, and what was skipped and why
+  tetanus clean                 delete generated files
+  tetanus doctor                check that Blood, Rust and Clang are installed
+  tetanus guide                 a one-page manual (made for coding agents too)
+
+Options
+  -C DIR                        work in another folder
+  --json                        machine-readable output (build, list, doctor)
+  --debug                       faster Rust builds, slower code
+  -F FEATURES, --no-default-features, --git URL, --branch, --tag, --rev, --path DIR, --rename NAME
+                                passed to `cargo add`
+  --no-use                      with add: add the crate without exposing anything
+"#
+}
+
+pub fn guide_text() -> str {
+    r#"# tetanus in one page
+
+Write normal, safe Rust in `rust/src/lib.rs`. Each `pub` item at the top of that file becomes
+callable from Blood. You never write FFI, pointers or C types.
+
+    // rust/src/lib.rs                          // main.blood
+    pub fn shout(s: &str) -> String {           provide { tetanus.Rust } {
+        s.to_uppercase()                            let s = tetanus.shout("hi")
+    }                                           }
+
+Loop: edit lib.rs, `tetanus build`, `tetanus list` (exact Blood signatures), write Blood, `tetanus run`.
+
+## Two ways to use Rust
+- `tetanus.eval("rust code")?` runs a snippet as it is. It is compiled once, then cached; each call starts
+  a small program (about a millisecond). Good for scripts and trying things. Needs cargo at run time.
+- Functions from `rust/src/lib.rs` and crates added with `tetanus add` are linked into your program and
+  called directly. Good for everything else, and the only way to keep Rust values between calls.
+
+    let n = tetanus.eval("(1..=10).sum::<u32>()")?
+    let up = tetanus.eval_with("input.to_uppercase()", name)?      // never paste user text into the code
+    let q = tetanus.eval("// crate: itoa = \"1\"\nitoa::Buffer::new().format(7).to_string()")?
+
+## Getting functions in, easiest first
+1. `tetanus add CRATE` re-exports everything in the crate that can be called as it is.
+2. `tetanus use CRATE::Item`, or write `pub use CRATE::Item;` yourself.
+3. `pub type Cache = lru::LruCache<String, String>;` picks concrete types for a generic one.
+4. For traits, builders, macros, callbacks or borrowed results, write a small function:
+       pub fn sha256(data: &[u8]) -> Vec<u8> { use sha2::Digest; sha2::Sha256::digest(data).to_vec() }
+
+## What becomes what
+| Rust | Blood |
+|---|---|
+| bool, u8..u64, i8..i64, f32, f64 | the same |
+| usize, isize | u64, i64 |
+| char | u32 |
+| u128, i128, IpAddr, SocketAddr | str (its text) |
+| String, &str, PathBuf, &Path, OsString, Cow<str> | str |
+| Vec<T>, &[T], [T; N], VecDeque, HashSet, BTreeSet | Vec<T> (a parameter takes [T]) |
+| HashMap, BTreeMap | Map<K, V> |
+| Option<T>, tuples, Box<T>, Duration | Option<T>, tuples, std.Box<T>, std.time.Duration |
+| struct with only pub fields, enum with data | struct, enum (copied) |
+| any other struct or enum | a handle: `linear struct` with methods; write `defer x.free()` |
+| Result<T, E> | T, and `fails { tetanus.Error }` with the error's text |
+| Result<T, E> where E is one of your plain enums or structs | T, and `fails { tetanus.E }` |
+| async fn, impl Future | a normal call that waits (tokio) |
+| impl Iterator, no borrowed arguments | a handle with `.next() -> Option<T>` |
+| impl Iterator that may borrow an argument | Vec<T> |
+| &mut T (plain) | `mut x: T`, changed in place |
+| impl AsRef<str>, Into<String>, IntoIterator<Item = T>, Read, Write .. | str, [T], [u8], `mut Vec<u8>` |
+| pub const | a function with no arguments |
+| impl Display, Clone, PartialEq, Default, FromStr on a handle | to_str, duplicate, eq, default, from_str |
+
+## Rules
+- Blood keywords are escaped: a field called `type` is `r#type`. A Rust type called `Error` is `RustError`.
+- Values are copied across. For big data that Rust keeps, use a handle.
+- A handle whose type is not Send + Sync stays on the thread that made it.
+- A panic in Rust prints its message and ends the program. Return `Result` for things that can fail.
+- Hide an item with `#[doc(hidden)]`.
+- After a fresh clone, run `tetanus build` first: generated files are not in git.
+- Making a Blood library? Set `[package.metadata.tetanus] name` in rust/Cargo.toml to a name of your own.
+
+## Not possible
+Callbacks into Blood, `dyn Trait` values, borrowed structs with a lifetime, `unsafe fn`, statics, macros, and
+WebAssembly. For all but the last, a small wrapper function in lib.rs is the way around.
+
+## Errors
+| Message | Do this |
+|---|---|
+| no package.blood here | `tetanus new my_app`, or `-C DIR` |
+| rustc refused the Rust code | fix lib.rs at the line shown |
+| X: is generic; .. | write `pub type` or a wrapper function |
+| type X is not exposed; try `pub use ..` | add that line, then build |
+| service_wiring (from blood) | call inside `provide { tetanus.Rust }`, or add `needs { tetanus.Rust }` to the function |
+| linear_not_consumed (from blood) | add `defer x.free()` after creating the handle |
+"#
+}

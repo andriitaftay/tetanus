@@ -1,0 +1,181 @@
+namespace tetanus_cli
+
+// Made by embed.sh from helpers/. Edit the files there.
+
+/// A ready-made `rust/NAME.rs` for a crate whose own API is mostly traits, or "".
+pub fn helper(name: str) -> str {
+    if name == "base64" { return helper_base64() }
+    if name == "rand" { return helper_rand() }
+    if name == "reqwest" { return helper_reqwest() }
+    if name == "rusqlite" { return helper_rusqlite() }
+    if name == "serde_json" { return helper_serde_json() }
+    if name == "sha2" { return helper_sha2() }
+    ""
+}
+
+priv fn helper_base64() -> str {
+    r###"//! Base64 for Blood, over the `base64` crate. Yours to edit.
+use ::base64::{engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD}, DecodeError, Engine};
+
+pub fn encode(data: &[u8]) -> String { STANDARD.encode(data) }
+pub fn decode(text: &str) -> Result<Vec<u8>, DecodeError> { STANDARD.decode(text) }
+/// The alphabet that is safe in URLs, without padding.
+pub fn encode_url(data: &[u8]) -> String { URL_SAFE_NO_PAD.encode(data) }
+pub fn decode_url(text: &str) -> Result<Vec<u8>, DecodeError> { URL_SAFE_NO_PAD.decode(text) }
+"###
+}
+
+priv fn helper_rand() -> str {
+    r###"//! Random values for Blood, over the `rand` crate. Yours to edit.
+use ::rand::{random, random_range, seq::SliceRandom};
+
+/// From `low` up to and including `high`.
+pub fn range(low: i64, high: i64) -> Result<i64, String> {
+    if low > high { return Err(format!("{low} is more than {high}")) }
+    Ok(random_range(low..=high))
+}
+/// From 0 up to, but not including, 1.
+pub fn float() -> f64 { random() }
+/// True with probability `p`, which is held between 0 and 1.
+pub fn chance(p: f64) -> bool { random::<f64>() < p }
+pub fn bytes(count: usize) -> Vec<u8> { (0..count).map(|_| random()).collect() }
+/// The numbers 0 to `count - 1`, in random order: use them to shuffle a list.
+pub fn order(count: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..count).collect();
+    v.shuffle(&mut ::rand::rng());
+    v
+}
+"###
+}
+
+priv fn helper_reqwest() -> str {
+    r###"//! HTTP requests for Blood, over the `reqwest` crate. Yours to edit.
+use ::reqwest::{Client, Error, RequestBuilder};
+use std::{collections::BTreeMap, sync::OnceLock, time::Duration};
+
+pub struct Reply { pub status: u16, pub headers: BTreeMap<String, String>, pub body: Vec<u8> }
+
+fn client() -> &'static Client {
+    static C: OnceLock<Client> = OnceLock::new();
+    C.get_or_init(|| Client::builder().timeout(Duration::from_secs(60)).build().expect("cannot start the HTTP client"))
+}
+
+async fn send(r: RequestBuilder) -> Result<Reply, Error> {
+    let r = r.send().await?;
+    let headers = r.headers().iter().map(|(k, v)| (k.to_string(), String::from_utf8_lossy(v.as_bytes()).into())).collect();
+    Ok(Reply { status: r.status().as_u16(), headers, body: r.bytes().await?.to_vec() })
+}
+
+/// The body of a page as text. A status of 400 or more is a failure.
+pub async fn get_text(url: &str) -> Result<String, Error> { client().get(url).send().await?.error_for_status()?.text().await }
+pub async fn get(url: &str) -> Result<Reply, Error> { send(client().get(url)).await }
+pub async fn post_json(url: &str, json: String) -> Result<Reply, Error> {
+    send(client().post(url).header("content-type", "application/json").body(json)).await
+}
+/// Any request: `method` is `GET`, `PUT` and so on.
+pub async fn request(method: &str, url: &str, headers: BTreeMap<String, String>, body: Vec<u8>) -> Result<Reply, String> {
+    let method = method.parse::<::reqwest::Method>().map_err(|e| e.to_string())?;
+    let r = headers.iter().fold(client().request(method, url), |r, (k, v)| r.header(k, v));
+    send(r.body(body)).await.map_err(|e| e.to_string())
+}
+"###
+}
+
+priv fn helper_rusqlite() -> str {
+    r###"//! SQLite for Blood, over the `rusqlite` crate. Yours to edit.
+use ::rusqlite::{params_from_iter, types::ValueRef, Connection, Error};
+
+pub struct Db(std::sync::Mutex<Connection>);
+
+impl Db {
+    /// Opens a file, and creates it if needed. `:memory:` is a database that lives as long as this.
+    pub fn open(path: &str) -> Result<Db, Error> { Connection::open(path).map(|c| Db(c.into())) }
+    /// Runs one statement with `?1`, `?2` .. filled in, and returns how many rows it changed.
+    pub fn execute(&self, sql: &str, values: &[Option<String>]) -> Result<usize, Error> {
+        self.0.lock().unwrap().execute(sql, params_from_iter(values))
+    }
+    /// Runs many statements, separated by `;`.
+    pub fn run(&self, sql: &str) -> Result<(), Error> { self.0.lock().unwrap().execute_batch(sql) }
+    /// The rows, each value as text (`.None` is NULL).
+    pub fn query(&self, sql: &str, values: &[Option<String>]) -> Result<Vec<Vec<Option<String>>>, Error> {
+        let c = self.0.lock().unwrap();
+        let mut s = c.prepare(sql)?;
+        let n = s.column_count();
+        let mut rows = s.query(params_from_iter(values))?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push((0..n).map(|i| Ok(match r.get_ref(i)? {
+                ValueRef::Null => None,
+                ValueRef::Integer(x) => Some(x.to_string()),
+                ValueRef::Real(x) => Some(x.to_string()),
+                ValueRef::Text(b) | ValueRef::Blob(b) => Some(String::from_utf8_lossy(b).into_owned()),
+            })).collect::<Result<_, Error>>()?);
+        }
+        Ok(out)
+    }
+    pub fn last_id(&self) -> i64 { self.0.lock().unwrap().last_insert_rowid() }
+}
+"###
+}
+
+priv fn helper_serde_json() -> str {
+    r###"//! JSON for Blood, over the `serde_json` crate. Yours to edit.
+//!
+//! To go straight to types of your own, derive `serde::Deserialize` on a struct in a `rust/*.rs`
+//! file and return it from a function there.
+use ::serde_json::{Error, Value};
+
+/// A JSON value. Paths look like `/users/0/name`; an empty path is the whole value.
+#[derive(Clone, PartialEq)]
+pub struct Json(Value);
+
+impl Json {
+    pub fn parse(text: &str) -> Result<Json, Error> { ::serde_json::from_str(text).map(Json) }
+    pub fn object() -> Json { Json(Value::Object(Default::default())) }
+    pub fn at(&self, path: &str) -> Option<Json> { self.0.pointer(path).cloned().map(Json) }
+    pub fn str_at(&self, path: &str) -> Option<String> { self.0.pointer(path)?.as_str().map(Into::into) }
+    pub fn int_at(&self, path: &str) -> Option<i64> { self.0.pointer(path)?.as_i64() }
+    pub fn float_at(&self, path: &str) -> Option<f64> { self.0.pointer(path)?.as_f64() }
+    pub fn bool_at(&self, path: &str) -> Option<bool> { self.0.pointer(path)?.as_bool() }
+    /// Items in the list, or members of the object, at a path.
+    pub fn len_at(&self, path: &str) -> Option<usize> {
+        match self.0.pointer(path)? { Value::Array(a) => Some(a.len()), Value::Object(o) => Some(o.len()), _ => None }
+    }
+    pub fn keys_at(&self, path: &str) -> Option<Vec<String>> { Some(self.0.pointer(path)?.as_object()?.keys().cloned().collect()) }
+    /// Sets a member of this object to a value written as JSON, such as `"\"text\""` or `"[1, 2]"`.
+    pub fn set(&mut self, key: &str, json: &str) -> Result<(), String> {
+        let v: Value = ::serde_json::from_str(json).map_err(|e| e.to_string())?;
+        self.0.as_object_mut().ok_or("not an object")?.insert(key.into(), v);
+        Ok(())
+    }
+    pub fn set_str(&mut self, key: &str, text: &str) -> Result<(), String> {
+        self.0.as_object_mut().ok_or("not an object")?.insert(key.into(), text.into());
+        Ok(())
+    }
+    pub fn text(&self) -> String { self.0.to_string() }
+    pub fn pretty(&self) -> String { format!("{:#}", self.0) }
+}
+"###
+}
+
+priv fn helper_sha2() -> str {
+    r###"//! SHA-2 for Blood, over the `sha2` crate. Yours to edit.
+use ::sha2::Digest;
+
+pub fn sha256(data: &[u8]) -> Vec<u8> { ::sha2::Sha256::digest(data).to_vec() }
+pub fn sha512(data: &[u8]) -> Vec<u8> { ::sha2::Sha512::digest(data).to_vec() }
+/// As lowercase hexadecimal text.
+pub fn sha256_hex(data: &[u8]) -> String { hex(&sha256(data)) }
+pub fn sha512_hex(data: &[u8]) -> String { hex(&sha512(data)) }
+
+fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
+
+/// Hashes data that arrives in pieces.
+pub struct Sha256(::sha2::Sha256);
+impl Sha256 {
+    pub fn new() -> Self { Sha256(::sha2::Sha256::new()) }
+    pub fn update(&mut self, data: &[u8]) { self.0.update(data) }
+    pub fn finish(self) -> Vec<u8> { self.0.finalize().to_vec() }
+}
+"###
+}
